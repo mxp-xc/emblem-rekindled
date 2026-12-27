@@ -1,0 +1,459 @@
+{
+  "battleId": "m0",
+  "worldNode": 0,
+  "battleName": {
+    "sourceTextIndex": 139
+  },
+  "objective": {
+    "sourceTextIndex": 156
+  },
+  "initialBattlePresentation": {
+    "hiddenUnitIds": [13, 14, 15],
+    "unitPositionOverrides": {
+      "10": [7, 10],
+      "11": [10, 12]
+    },
+    "hiddenFactions": [2]
+  },
+  "turnEvents": [
+    {
+      "id": "reinforcements",
+      "afterEnemyPhaseOfRound": 1,
+      "unitIds": [13, 14, 15],
+      "sequence": "reinforcements"
+    }
+  ],
+  "aiChanges": [],
+  "routeChoices": [
+    {
+      "kind": "route",
+      "nodeId": 1,
+      "characterId": 6,
+      "name": "福尔斯",
+      "nameTextIndex": 180,
+      "className": "神射手",
+      "classTextIndex": 226,
+      "label": "福尔斯(神射手)",
+      "portraitId": 6,
+      "routeIndex": 0
+    },
+    {
+      "kind": "route",
+      "nodeId": 3,
+      "characterId": 3,
+      "name": "派森",
+      "nameTextIndex": 177,
+      "className": "圣骑士",
+      "classTextIndex": 222,
+      "label": "派森(圣骑士)",
+      "portraitId": 3,
+      "routeIndex": 2
+    },
+    {
+      "kind": "route",
+      "nodeId": 5,
+      "characterId": 2,
+      "name": "格雷",
+      "nameTextIndex": 176,
+      "className": "狂战士",
+      "classTextIndex": 214,
+      "label": "格雷(狂战士)",
+      "portraitId": 2,
+      "routeIndex": 4
+    },
+    {
+      "kind": "route",
+      "nodeId": 7,
+      "characterId": 5,
+      "name": "克蕾雅",
+      "nameTextIndex": 179,
+      "className": "圣骑士",
+      "classTextIndex": 222,
+      "label": "克蕾雅(圣骑士)",
+      "portraitId": 5,
+      "routeIndex": 6
+    }
+  ],
+  "speakers": {
+    "0": {
+      "id": 0,
+      "name": "雅木",
+      "faction": 0,
+      "portraitId": 0
+    },
+    "9": {
+      "id": 9,
+      "name": "赛丽卡",
+      "faction": 0,
+      "portraitId": 9
+    },
+    "10": {
+      "id": 10,
+      "name": "索菲亚军",
+      "faction": 1,
+      "portraitId": null
+    },
+    "11": {
+      "id": 11,
+      "name": "索菲亚军",
+      "faction": 1,
+      "portraitId": null
+    },
+    "13": {
+      "id": 13,
+      "name": "索菲亚军",
+      "faction": 1,
+      "portraitId": null
+    },
+    "14": {
+      "id": 14,
+      "name": "索菲亚军",
+      "faction": 1,
+      "portraitId": null
+    },
+    "15": {
+      "id": 15,
+      "name": "索菲亚军",
+      "faction": 1,
+      "portraitId": null
+    }
+  },
+  "sequences": {
+    "opening": [
+      {
+        "kind": "focus",
+        "cell": [8, 11],
+        "instant": true,
+        "sourceWaitTicks": 26
+      },
+      {
+        "kind": "dialogue",
+        "text": {
+          "sourceTextIndex": 477,
+          "speakerId": 9
+        }
+      },
+      {
+        "kind": "dialogue",
+        "text": {
+          "sourceTextIndex": 478,
+          "speakerId": 0
+        }
+      },
+      {
+        "kind": "unitEntrance",
+        "unitId": 10,
+        "from": [7, 10],
+        "to": [7, 9]
+      },
+      {
+        "kind": "dialogue",
+        "text": {
+          "sourceTextIndex": 479,
+          "speakerId": 10
+        },
+        "sourceWaitTicksAfter": 15
+      },
+      {
+        "kind": "parallelEntrances",
+        "focus": [9, 1],
+        "units": [
+          {
+            "kind": "unitEntrance",
+            "unitId": 52,
+            "from": [6, -3],
+            "to": [6, 0]
+          },
+          {
+            "kind": "unitEntrance",
+            "unitId": 53,
+            "from": [7, -2],
+            "to": [7, 1]
+          },
+          {
+            "kind": "unitEntrance",
+            "unitId": 55,
+            "from": [8, -1],
+            "to": [8, 2]
+          },
+          {
+            "kind": "unitEntrance",
+            "unitId": 56,
+            "from": [9, -2],
+            "to": [9, 1]
+          },
+          {
+            "kind": "unitEntrance",
+            "unitId": 50,
+            "from": [10, -3],
+            "to": [10, 0]
+          },
+          {
+            "kind": "unitEntrance",
+            "unitId": 54,
+            "from": [12, -2],
+            "to": [12, 1]
+          },
+          {
+            "kind": "unitEntrance",
+            "unitId": 48,
+            "from": [3, 2],
+            "to": [3, 2]
+          },
+          {
+            "kind": "unitEntrance",
+            "unitId": 49,
+            "from": [16, 5],
+            "to": [16, 5]
+          },
+          {
+            "kind": "unitEntrance",
+            "unitId": 51,
+            "from": [15, 0],
+            "to": [15, 0]
+          },
+          {
+            "kind": "unitEntrance",
+            "unitId": 57,
+            "from": [1, 5],
+            "to": [1, 5]
+          }
+        ],
+        "sourceHoldTicksAfter": 9
+      },
+      {
+        "kind": "focus",
+        "cell": [2, 3],
+        "holdTicksAfter": 6,
+        "source": "presentation:northern-left-flank"
+      },
+      {
+        "kind": "focus",
+        "cell": [16, 3],
+        "holdTicksAfter": 6,
+        "source": "presentation:northern-right-flank"
+      },
+      {
+        "kind": "unitEntrance",
+        "unitId": 11,
+        "from": [10, 12],
+        "to": [10, 13]
+      },
+      {
+        "kind": "dialogue",
+        "text": {
+          "sourceTextIndex": 480,
+          "speakerId": 11
+        }
+      },
+      {
+        "kind": "focus",
+        "cell": [9, 22]
+      },
+      {
+        "kind": "revealFaction",
+        "faction": 2,
+        "sourceWaitTicks": 10
+      },
+      {
+        "kind": "dialogue",
+        "text": {
+          "sourceTextIndex": 481,
+          "speakerId": 0
+        },
+        "sourceWaitTicksAfter": 20
+      },
+      {
+        "kind": "objective",
+        "text": {
+          "sourceTextIndex": 156
+        }
+      },
+      {
+        "kind": "instruction",
+        "text": {
+          "sourceTextIndex": 455
+        }
+      },
+      {
+        "kind": "commanderSetup",
+        "candidates": [9, 0],
+        "defaultCommanderId": 9,
+        "defaultMode": "automatic",
+        "defaultStance": "attack"
+      },
+      {
+        "kind": "tutorial",
+        "tutorialId": 0
+      }
+    ],
+    "reinforcements": [
+      {
+        "kind": "parallelEntrances",
+        "focus": [16, 21],
+        "units": [
+          {
+            "kind": "unitEntrance",
+            "unitId": 13,
+            "from": [15, 22],
+            "to": [15, 22]
+          },
+          {
+            "kind": "unitEntrance",
+            "unitId": 14,
+            "from": [16, 21],
+            "to": [16, 21]
+          },
+          {
+            "kind": "unitEntrance",
+            "unitId": 15,
+            "from": [17, 21],
+            "to": [17, 21]
+          }
+        ]
+      },
+      {
+        "kind": "dialogue",
+        "text": {
+          "sourceTextIndex": 482,
+          "speakerId": 15
+        }
+      },
+      {
+        "kind": "dialogue",
+        "text": {
+          "sourceTextIndex": 483,
+          "speakerId": 14
+        }
+      },
+      {
+        "kind": "dialogue",
+        "text": {
+          "sourceTextIndex": 484,
+          "speakerId": 13
+        }
+      }
+    ],
+    "victory": [
+      {
+        "kind": "dialogue",
+        "text": {
+          "sourceTextIndex": 485,
+          "speakerId": 9
+        }
+      },
+      {
+        "kind": "dialogue",
+        "text": {
+          "sourceTextIndex": 486,
+          "speakerId": 0
+        }
+      },
+      {
+        "kind": "dialogue",
+        "text": {
+          "sourceTextIndex": 487,
+          "speakerId": 9
+        }
+      },
+      {
+        "kind": "dialogue",
+        "text": {
+          "sourceTextIndex": 488,
+          "speakerId": 0
+        }
+      },
+      {
+        "kind": "routeChoice",
+        "options": [
+          {
+            "kind": "route",
+            "nodeId": 1,
+            "characterId": 6,
+            "name": "福尔斯",
+            "nameTextIndex": 180,
+            "className": "神射手",
+            "classTextIndex": 226,
+            "label": "福尔斯(神射手)",
+            "portraitId": 6,
+            "routeIndex": 0
+          },
+          {
+            "kind": "route",
+            "nodeId": 3,
+            "characterId": 3,
+            "name": "派森",
+            "nameTextIndex": 177,
+            "className": "圣骑士",
+            "classTextIndex": 222,
+            "label": "派森(圣骑士)",
+            "portraitId": 3,
+            "routeIndex": 2
+          },
+          {
+            "kind": "route",
+            "nodeId": 5,
+            "characterId": 2,
+            "name": "格雷",
+            "nameTextIndex": 176,
+            "className": "狂战士",
+            "classTextIndex": 214,
+            "label": "格雷(狂战士)",
+            "portraitId": 2,
+            "routeIndex": 4
+          },
+          {
+            "kind": "route",
+            "nodeId": 7,
+            "characterId": 5,
+            "name": "克蕾雅",
+            "nameTextIndex": 179,
+            "className": "圣骑士",
+            "classTextIndex": 222,
+            "label": "克蕾雅(圣骑士)",
+            "portraitId": 5,
+            "routeIndex": 6
+          }
+        ]
+      },
+      {
+        "kind": "missionComplete",
+        "text": {
+          "sourceTextIndex": 34
+        },
+        "goldReward": 1000
+      }
+    ]
+  },
+  "outcomeRules": {
+    "checks": [
+      {
+        "kind": "victory",
+        "condition": "allEnemiesDefeated",
+        "faction": 2
+      },
+      {
+        "kind": "victory",
+        "condition": "escaped",
+        "unitId": 0,
+        "row": 24
+      },
+      {
+        "kind": "defeat",
+        "condition": "requiredUnitFallen",
+        "unitIds": [0, 9]
+      }
+    ]
+  },
+  "deploymentAdjustments": [
+    {
+      "sourceId": 10,
+      "position": [7, 9]
+    },
+    {
+      "sourceId": 11,
+      "position": [10, 13]
+    }
+  ],
+  "deploymentRevealFactions": [2]
+}

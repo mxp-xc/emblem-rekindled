@@ -1,0 +1,152 @@
+# AppShell 端到端装配、全屏遮挡休眠、换关原地重绑与多界面流转集成测试。
+# 通过 main.tscn 公开属性与方法验证标题、系统菜单、四槽存档、世界大地图、8 人整备界面与换关零节点泄漏。
+extends SceneTree
+
+const ChapterCatalog = preload("res://app/catalog/chapter_catalog.gd")
+const ChapterRegistry = preload("res://app/catalog/chapter_registry.gd")
+const ChapterSession = preload("res://app/catalog/chapter_session.gd")
+const Enums = preload("res://core/domain_enums.gd")
+const Harness = preload("res://tests/support/test_harness.gd")
+
+
+func _initialize() -> void:
+	var t: RefCounted = Harness.new()
+	var packed: PackedScene = load("res://app/main.tscn")
+	t.expect(packed != null, "主场景 main.tscn 可正常加载")
+	var app: Control = packed.instantiate()
+	root.add_child(app)
+	await process_frame
+	await process_frame
+	await _test_boot_and_occlusion(t, app)
+	var progress: Dictionary = await _test_menus_and_world_screens(t, app)
+	await _test_battle_rebind_idempotency(t, app, progress)
+	app.queue_free()
+	await process_frame
+	quit(t.finish("app shell and navigation e2e"))
+
+
+func _test_boot_and_occlusion(t: RefCounted, app: Control) -> void:
+	t.expect(app.title_screen.visible, "启动后默认展示标题页")
+	t.expect(not app.map.visible, "标题页全屏覆盖时底层 TacticalMap 自动遮挡隐藏")
+	var diag: Dictionary = app.diagnostic_snapshot()
+	t.expect_eq(str(diag["snapshot"]["battleId"]), "m0", "初始默认装配 m0 关卡")
+	t.expect(bool(diag["ui"]["title"]), "诊断快照准确反映标题页可见态")
+
+
+func _test_menus_and_world_screens(t: RefCounted, app: Control) -> Dictionary:
+	app.set_menu_visible(true)
+	await process_frame
+	t.expect(app.menu_layer.visible, "系统菜单可正常打开")
+	app.menu_layer.show_page("help")
+	await process_frame
+	app.set_menu_visible(false)
+	await process_frame
+	t.expect(not app.menu_layer.visible, "系统菜单可正常关闭")
+
+	app.world.open_save_slots("load")
+	await process_frame
+	t.expect(app.save_slots.visible, "四槽存档界面可正常打开")
+	t.expect(not app.map.visible, "存档界面全屏覆盖时底层棋盘保持隐藏")
+	app.save_slots.hide()
+	await process_frame
+
+	# 通关 m0 获得真实世界大地图进度，验证世界地图与 8 人正式队伍整备界面
+	var opened_m0: Dictionary = t.open_chapter_battle("m0")
+	t.expect_ok(opened_m0, "开启独立 m0 会话生成合法世界进度")
+	var m0_battle: RefCounted = opened_m0["battle"]
+	t.expect_ok(m0_battle.turns.win_with_assistance(), "辅助胜利结算 m0")
+	var settled: Dictionary = m0_battle.turns.complete_victory(0)
+	t.expect_ok(settled, "生成通关后世界大地图进度")
+	var progress: Dictionary = settled["progress"]
+
+	app.title_screen.hide()
+	app.world_map_screen.show_world(progress, false)
+	await process_frame
+	t.expect(app.world_map_screen.visible, "世界大地图界面可正常展示")
+	t.expect(app.world_map_screen.world_active, "世界大地图处于活跃态")
+	t.expect(not app.map.visible, "世界大地图打开时底层棋盘保持隐藏")
+
+	var party_progress: Dictionary = progress.duplicate(true)
+	var party: Array = party_progress.get("party", [])
+	while party.size() < 8 and not party.is_empty():
+		var extra: Dictionary = party[0].duplicate(true)
+		extra["id"] = 100 + party.size()
+		extra["name"] = "测试队员%d" % party.size()
+		party.append(extra)
+	party_progress["party"] = party
+	app.world.world_progress = party_progress
+	app.world.on_world_action("inventory")
+	await process_frame
+	t.expect(app.world_inventory_screen.visible, "世界队伍整备界面可承载 8 人正式队伍")
+	t.expect(not app.map.visible, "世界整备界面打开时底层棋盘保持隐藏")
+	app.world_inventory_screen.hide()
+	app.world_map_screen.hide()
+	await process_frame
+	return progress
+
+
+func _test_battle_rebind_idempotency(t: RefCounted, app: Control, progress: Dictionary) -> void:
+	var child_count_before: int = app.get_child_count()
+	var hud_children_before: int = app.map_hud.get_child_count()
+	var menu_children_before: int = app.menu_layer.get_child_count()
+	var battle_view_children_before: int = app.battle_view.get_child_count()
+
+	var opened: Dictionary = ChapterSession.new().open(
+		ChapterRegistry.default_chapter_path(), "m1", {"progress": progress}, Harness.fixed_rng([0])
+	)
+	t.expect_ok(opened, "以真实世界进度加载 m1 关卡用于原地重绑验证")
+	app.adopt_content(opened["content"], opened["battle"])
+	await process_frame
+
+	t.expect_eq(app.battle.battle_id, "m1", "adopt_content 切换战局为 m1")
+	t.expect(not app.cutscene_player.prologue.visible, "换关重绑后 CutscenePlayer.prologue 保持隐藏不遮挡画面")
+	t.expect_eq(app.get_child_count(), child_count_before, "换关不增删 AppShell 顶层 UI 子树")
+	t.expect_eq(app.map_hud.get_child_count(), hud_children_before, "换关不重复创建 MapHud 子节点")
+	t.expect_eq(app.menu_layer.get_child_count(), menu_children_before, "换关不重复创建 GameMenu 子节点")
+	t.expect_eq(
+		app.battle_view.get_child_count(),
+		battle_view_children_before,
+		"换关不重复创建 BattleSceneView 子节点"
+	)
+
+	app.battle_field_active = true
+	app.input_router.sync_map_occlusion()
+	app.map_hud.show()
+	app.layout_all()
+	await process_frame
+	t.expect(app.map.visible, "进入战场后棋盘自动恢复可见")
+	t.expect(app.map.visible_units().size() > 0, "棋盘正确挂载 m1 存活单位列表")
+
+	# 回归校验：全屏指挥官配置页与过场不透明态切换均须自动遮挡底层棋盘
+	app.opening_commander.show()
+	await process_frame
+	t.expect(not app.map.visible, "全屏指挥官配置页打开时底层棋盘自动遮挡隐藏")
+	app.opening_commander.hide()
+	await process_frame
+	t.expect(app.map.visible, "关闭指挥官配置页后底层棋盘恢复可见")
+
+	app.cutscene_player.show()
+	app.cutscene_player.prologue.show()
+	app.cutscene_player.opaque_state_changed.emit()
+	await process_frame
+	t.expect(not app.map.visible, "过场中途切入序章不透明态时底层棋盘自动遮挡隐藏")
+	app.cutscene_player.prologue.hide()
+	app.cutscene_player.hide()
+	app.cutscene_player.opaque_state_changed.emit()
+	await process_frame
+	t.expect(app.map.visible, "过场不透明态结束后底层棋盘恢复可见")
+
+	# 回归校验：展开后的 ChapterCatalog.profiles 可为世界遭遇战敌军解析非空 mapAnimation
+	var loaded_cat: Dictionary = ChapterCatalog.load_or_get(ChapterRegistry.default_chapter_path())
+	t.expect_ok(loaded_cat, "读取缓存 ChapterCatalog 校验遭遇战动画展开")
+	var cat_obj: RefCounted = loaded_cat["catalog"]
+	var map_pool: Dictionary = cat_obj.catalog.get("mapAnimationPool", {})
+	var found_enemy_anim: bool = false
+	for profile: Dictionary in cat_obj.profiles.values():
+		var udef: Dictionary = profile.get("unit", {})
+		if int(udef.get("faction", -1)) == Enums.Faction.ENEMY:
+			var akey: String = str(profile.get("mapAnimation", ""))
+			if not akey.is_empty() and map_pool.has(akey):
+				found_enemy_anim = true
+				break
+	t.expect(found_enemy_anim, "展开后的 catalog.profiles 可解析敌军世界遭遇战地图动画")

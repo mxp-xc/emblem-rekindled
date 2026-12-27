@@ -1,0 +1,59 @@
+; Engine configuration file.
+; It's best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+;
+; Format:
+;   [section] ; section goes between []
+;   param=value ; assign values to parameters
+
+config_version=5
+
+[application]
+
+config/name="纹章传说：重燃"
+run/main_scene="res://app/main.tscn"
+config/quit_on_go_back=false
+config/features=PackedStringArray("4.7", "GL Compatibility")
+config/icon="res://content/chapter_1/generated/icon.png"
+
+[autoload]
+
+ChapterAtlas="*res://app/catalog/atlas_bootstrap.gd"
+
+[debug]
+
+gdscript/warnings/untyped_declaration=1
+gdscript/warnings/unused_variable=1
+gdscript/warnings/unused_local_constant=1
+gdscript/warnings/unused_private_class_variable=1
+gdscript/warnings/unused_signal=1
+gdscript/warnings/shadowed_variable=1
+gdscript/warnings/unreachable_code=1
+gdscript/warnings/redundant_await=1
+
+[display]
+
+window/size/viewport_width=720
+window/size/viewport_height=720
+window/size/window_width_override=540
+window/size/window_height_override=960
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+window/handheld/orientation=6
+
+[input_devices]
+
+pointing/emulate_mouse_from_touch=false
+
+[internationalization]
+
+locale/include_text_server_data=true
+locale/fallback="zh_CN"
+
+[rendering]
+
+textures/canvas_textures/default_texture_filter=0
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/vram_compression/import_etc2_astc=true
+environment/defaults/default_clear_color=Color(0.035, 0.055, 0.065, 1)

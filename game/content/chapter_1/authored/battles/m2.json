@@ -1,0 +1,239 @@
+{
+  "battleId": "m2",
+  "worldNode": 2,
+  "battleName": {
+    "sourceTextIndex": 141
+  },
+  "objective": {
+    "sourceTextIndex": 158
+  },
+  "initialBattlePresentation": {
+    "hiddenUnitIds": [],
+    "hiddenFactions": [],
+    "unitPositionOverrides": {}
+  },
+  "turnEvents": [
+    {
+      "id": "party_arrival",
+      "afterEnemyPhaseOfRound": 1,
+      "deploymentSlots": [0, 1, 2, 3, 4, 5, 6],
+      "sequence": "party_arrival"
+    },
+    {
+      "id": "western_reinforcements",
+      "afterEnemyPhaseOfRound": 3,
+      "unitIds": [63, 64, 65, 66, 68, 69, 30, 31],
+      "sequence": "western_reinforcements"
+    },
+    {
+      "id": "priests_reveal",
+      "afterEnemyPhaseOfRound": 11,
+      "unitIds": [67, 35]
+    }
+  ],
+  "aiChanges": [
+    {
+      "beforeAutomaticPhase": {
+        "round": 9,
+        "faction": 2
+      },
+      "unitIds": [82, 57, 69, 68, 31, 58, 32, 30],
+      "flagsSet": 16,
+      "policyClear": 2
+    }
+  ],
+  "routeChoices": [],
+  "speakers": {
+    "0": {
+      "id": 0,
+      "name": "雅木",
+      "faction": 0,
+      "portraitId": 0
+    },
+    "7": {
+      "id": 7,
+      "name": "鲁卡",
+      "faction": 0,
+      "portraitId": 7
+    },
+    "9": {
+      "id": 9,
+      "name": "赛丽卡",
+      "faction": 0,
+      "portraitId": 9
+    },
+    "82": {
+      "id": 82,
+      "name": "扎古桑",
+      "faction": 2,
+      "portraitId": 13
+    }
+  },
+  "sequences": {
+    "opening": [
+      {
+        "kind": "battleTitle",
+        "text": {
+          "sourceTextIndex": 141
+        },
+        "sourceDurationUnits": 2000
+      },
+      {
+        "kind": "focus",
+        "cell": [17, 9],
+        "instant": true,
+        "sourceWaitTicks": 12
+      },
+      {
+        "kind": "dialogue",
+        "text": {
+          "sourceTextIndex": 499,
+          "speakerId": 82
+        }
+      },
+      {
+        "kind": "dialogue",
+        "text": {
+          "sourceTextIndex": 500,
+          "speakerId": 7
+        },
+        "sourceWaitTicksAfter": 10
+      },
+      {
+        "kind": "objective",
+        "text": {
+          "sourceTextIndex": 158
+        }
+      },
+      {
+        "kind": "commanderSetup",
+        "candidates": [7],
+        "defaultCommanderId": 7,
+        "defaultMode": "automatic",
+        "defaultStance": "attack"
+      }
+    ],
+    "party_arrival": [
+      {
+        "kind": "parallelEntrances",
+        "focus": [10, 2],
+        "deploymentSlots": [0, 1, 2, 3, 4, 5, 6],
+        "offset": [0, -3]
+      },
+      {
+        "kind": "dialogue",
+        "text": {
+          "sourceTextIndex": 501,
+          "speakerId": 0
+        }
+      },
+      {
+        "kind": "dialogue",
+        "text": {
+          "sourceTextIndex": 502,
+          "speakerId": 7
+        }
+      }
+    ],
+    "western_reinforcements": [
+      {
+        "kind": "parallelEntrances",
+        "focus": [3, 10],
+        "unitIds": [63, 64, 65, 66, 68, 69, 30, 31],
+        "offset": [-3, 0]
+      }
+    ],
+    "boss_first_combat": [
+      {
+        "kind": "dialogue",
+        "text": {
+          "sourceTextIndex": 503,
+          "speakerId": 82
+        }
+      }
+    ],
+    "boss_death": [
+      {
+        "kind": "dialogue",
+        "text": {
+          "sourceTextIndex": 504,
+          "speakerId": 82
+        }
+      }
+    ],
+    "victory": [
+      {
+        "kind": "dialogue",
+        "text": {
+          "sourceTextIndex": 505,
+          "speakerId": 7
+        }
+      },
+      {
+        "kind": "dialogue",
+        "text": {
+          "sourceTextIndex": 506,
+          "speakerId": 0
+        }
+      },
+      {
+        "kind": "dialogue",
+        "text": {
+          "sourceTextIndex": 507,
+          "speakerId": 7
+        }
+      },
+      {
+        "kind": "dialogue",
+        "text": {
+          "sourceTextIndex": 488,
+          "speakerId": 0
+        },
+        "whenWorldStep": 2
+      },
+      {
+        "kind": "dialogue",
+        "text": {
+          "sourceTextIndex": 508,
+          "speakerId": 0
+        },
+        "unlessWorldStep": 2
+      },
+      {
+        "kind": "missionComplete",
+        "text": {
+          "sourceTextIndex": 34
+        },
+        "goldReward": 1000
+      }
+    ]
+  },
+  "combatEvents": [
+    {
+      "id": "boss_first_combat",
+      "trigger": "firstCombat",
+      "unitId": 82,
+      "sequence": "boss_first_combat"
+    },
+    {
+      "id": "boss_death",
+      "trigger": "unitDeath",
+      "unitId": 82,
+      "beforeRetirement": "boss_death"
+    }
+  ],
+  "outcomeRules": {
+    "checks": [
+      {
+        "kind": "victory",
+        "condition": "unitRetired",
+        "unitId": 82
+      },
+      {
+        "kind": "defeat",
+        "condition": "requiredUnitFallen",
+        "unitIds": [0, 7]
+      }
+    ]
+  }
+}

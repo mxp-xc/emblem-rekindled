@@ -1,0 +1,555 @@
+# 战局与标题共用系统主菜单浮层（回合结束、胜利条件、存档、指挥官、设置、速率与辅助功能）。
+# 职责：使用 PixelTokens.BG_SCRIM 遮罩、PixelSurface 五层金属边框、PixelRowButton 行按钮与
+# NavigableView 统一导航协议；内置 300ms + 松手双触发音量保存防抖，支持换关原地幂等重绑文案。
+extends ColorRect
+
+signal intent(kind: String, details: Dictionary)
+
+const CommanderScreen = preload("res://features/menus/commander_screen.gd")
+const NavigableView = preload("res://ui/navigable_view.gd")
+const PixelRowButton = preload("res://ui/primitives/pixel_row_button.gd")
+const PixelSurface = preload("res://ui/primitives/pixel_surface.gd")
+const PixelTheme = preload("res://ui/pixel_theme.gd")
+const PixelTokens = preload("res://ui/pixel_tokens.gd")
+const UiAssets = preload("res://ui/ui_assets.gd")
+
+const GAME_SPEEDS: Array[int] = [1, 2, 4, 8, 16, 32]
+const VOLUME_DEBOUNCE_SEC: float = 0.3
+
+var page: String = "main"
+var panel: PanelContainer
+
+var _assets: RefCounted
+var _surface: Control
+var _scroll: ScrollContainer
+var _column: VBoxContainer
+var _pages: Dictionary = {}
+var _row_buttons: Array[Button] = []
+var _headings: Array[Label] = []
+var _body_labels: Array[Label] = []
+var _save: Button
+var _return_title: Button
+var _end_turn: Button
+var _commander_button: Button
+var _commander: Control
+var _configuration: Dictionary = {}
+var _music: Button
+var _volume: HSlider
+var _speed: Button
+var _map_controls: VBoxContainer
+var _zoom: HSlider
+var _assisted_victory: Button
+var _assistance_buttons: Dictionary = {}
+var _objective_body: Label
+var _help_body: Label
+var _notice: Label
+var _notice_remaining: float = 0.0
+var _volume_debounce_remaining: float = 0.0
+var _pending_volume: float = 0.45
+var _volume_dirty: bool = false
+var _title_context: bool = false
+var _safe: Rect2 = Rect2()
+var _px_scale: int = 3
+var _slider_touches: Dictionary = {}
+var _page_focus: Dictionary = {}
+
+
+# 初始化系统菜单各子页与控件，或换关时原地重绑共享贴图、胜利条件与帮助说明。
+func setup(data: Dictionary, settings: Dictionary, shared_assets: RefCounted = null) -> void:
+	_assets = shared_assets if shared_assets != null else UiAssets.new()
+	if shared_assets == null:
+		_assets.bind_content(data)
+	if panel != null:
+		_rebind_existing(data, settings)
+		return
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	color = PixelTokens.BG_SCRIM
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	panel = PanelContainer.new()
+	panel.name = "MenuPanel"
+	add_child(panel)
+	_surface = PixelSurface.new()
+	_surface.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_surface.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_surface.set_variant("window")
+	_surface.set_show_corners(true)
+	_surface.set_show_shadow(true)
+	_surface.bind_assets(_assets)
+	panel.add_child(_surface)
+	_scroll = ScrollContainer.new()
+	_scroll.follow_focus = true
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	panel.add_child(_scroll)
+	_column = VBoxContainer.new()
+	_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_column.add_theme_constant_override("separation", 6)
+	_scroll.add_child(_column)
+	_build_main_page()
+	_build_settings_page(settings)
+	_build_speed_page()
+	_build_assistance_page(settings)
+	_build_confirm_victory_page()
+	_build_info_pages(data)
+	_notice = _label("", false)
+	_notice.add_theme_color_override("font_color", PixelTokens.TEXT_GOLD)
+	_notice.hide()
+	_column.add_child(_notice)
+	panel.minimum_size_changed.connect(_layout)
+	resized.connect(_layout)
+	visibility_changed.connect(_on_visibility_changed)
+	_commander = CommanderScreen.new()
+	add_child(_commander)
+	_commander.setup(data, _assets)
+	_commander.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	_commander.confirmed.connect(
+		func(configuration: Dictionary) -> void: intent.emit("commander_commit", configuration)
+	)
+	_apply_scale_styles()
+	show_page("main")
+	hide()
+
+
+# 打开菜单并按当前上下文（标题页 vs 战场、能否存档、镜头缩放范围）刷新可用项。
+func present(
+	can_save: bool, at_title: bool, configuration: Dictionary, view_settings: Dictionary = {}
+) -> void:
+	_title_context = at_title
+	_map_controls.visible = not at_title and not view_settings.is_empty()
+	if _map_controls.visible:
+		_zoom.set_block_signals(true)
+		_zoom.min_value = float(view_settings["minimum"])
+		_zoom.max_value = float(view_settings["maximum"])
+		_zoom.value = float(view_settings["value"])
+		_zoom.set_block_signals(false)
+	_configuration = configuration
+	_save.disabled = not can_save
+	_return_title.disabled = not can_save
+	_end_turn.disabled = not can_save
+	_commander_button.disabled = not can_save
+	_assisted_victory.disabled = at_title or not can_save
+	show()
+	show_page("settings" if at_title else "main")
+
+
+# 切换至指定菜单子页（main / settings / speed / assistance / confirm_victory /
+# objective / help / commander），保存上一页焦点并自动聚焦目标页首个可用控件。
+func show_page(value: String) -> void:
+	_flush_volume_commit()
+	if value != "confirm_victory" and _assisted_victory != null:
+		_assisted_victory.set_pressed_no_signal(false)
+	var viewport: Viewport = get_viewport()
+	var focused: Control = viewport.gui_get_focus_owner() if viewport != null else null
+	if _pages.has(page) and focused != null and _pages[page].is_ancestor_of(focused):
+		_page_focus[page] = focused
+	page = value
+	_slider_touches.clear()
+	if _notice != null:
+		_notice.hide()
+	_notice_remaining = 0.0
+	if _commander != null:
+		if page == "commander":
+			_commander.present(_configuration)
+		else:
+			_commander.hide()
+	panel.visible = page != "commander"
+	for key: String in _pages:
+		_pages[key].visible = key == value
+	if _scroll != null:
+		_scroll.scroll_vertical = 0
+	_layout()
+	var previous: Control = _page_focus.get(value)
+	if (
+		previous != null
+		and previous.is_visible_in_tree()
+		and not (previous is BaseButton and previous.disabled)
+	):
+		previous.grab_focus()
+		return
+	if _pages.has(value):
+		NavigableView.grab_first_enabled(
+			_pages[value].find_children("*", "BaseButton", true, false)
+		)
+
+
+# 按层级栈逐级回退菜单子页；已在根页时返回 false 交由宿主关闭菜单浮层。
+func go_back() -> bool:
+	_flush_volume_commit()
+	if page == "confirm_victory":
+		show_page("assistance")
+	elif page == "assistance":
+		show_page("main")
+	elif page == "speed":
+		show_page("settings")
+	elif page == "commander":
+		_commander.commit()
+	elif page != "main" and not _title_context:
+		show_page("main")
+	else:
+		return false
+	return true
+
+
+# 处理键盘导航：指挥官页委托 CommanderScreen，其余子页由 NavigableView 循环上下焦点。
+func handle_key(event: InputEventKey) -> bool:
+	if page == "commander":
+		return _commander.handle_key(event)
+	if not event.pressed or event.echo:
+		return false
+	if event.keycode in [KEY_UP, KEY_DOWN]:
+		handle_wheel(-1 if event.keycode == KEY_UP else 1)
+		return true
+	return false
+
+
+# 滚轮在当前子页所有可交互按钮间循环步进焦点。
+func handle_wheel(direction: int) -> void:
+	if page == "commander":
+		_commander.handle_wheel(direction)
+		return
+	if not _pages.has(page):
+		return
+	var rows: Array = _pages[page].find_children("*", "BaseButton", true, false)
+	NavigableView.step_buttons(rows, direction)
+
+
+# 同步音乐开关按钮文案（开 / 点按播放 / 关）。
+func set_music_state(enabled: bool, started: bool) -> void:
+	var label_text: String = ("音乐 · 开" if started else "音乐 · 点按播放") if enabled else "音乐 · 关"
+	if _music != null and _music.has_method("configure"):
+		_music.configure(label_text, "", null, not _music.disabled)
+	elif _music != null:
+		_music.text = label_text
+
+
+# 同步当前会话运行速率按钮文案。
+func set_game_speed(value: float) -> void:
+	var label_text: String = "游戏速率 · %d×" % int(value)
+	if _speed != null and _speed.has_method("configure"):
+		_speed.configure(label_text, "", null, not _speed.disabled)
+	elif _speed != null:
+		_speed.text = label_text
+
+
+# 同步持久化辅助功能开关（经验共享、升级全属性）的选中状态。
+func set_assistance(settings: Dictionary) -> void:
+	for key: String in _assistance_buttons:
+		var btn: BaseButton = _assistance_buttons[key]
+		btn.set_pressed_no_signal(bool(settings.get(key, false)))
+
+
+# 显示底部内联操作提示或错误文案（transient=true 时 2 秒后自动消隐）。
+func set_notice(message_text: String, transient: bool = false) -> void:
+	_notice.text = message_text
+	_notice.visible = not message_text.is_empty()
+	_notice_remaining = 2.0 if transient and not message_text.is_empty() else 0.0
+	_layout()
+
+
+# 更新菜单允许占据的安全区/棋盘叠加矩形并重排居中面板。
+func set_safe_rect(value: Rect2) -> void:
+	if _safe == value:
+		return
+	_safe = value
+	if _commander != null:
+		_commander.set_safe_area(_safe)
+	_layout()
+
+
+func _process(delta: float) -> void:
+	var real_delta: float = delta / maxf(1.0, Engine.time_scale)
+	if _volume_dirty:
+		_volume_debounce_remaining -= real_delta
+		if _volume_debounce_remaining <= 0.0:
+			_flush_volume_commit()
+	if _notice_remaining > 0.0:
+		_notice_remaining -= delta
+		if _notice_remaining <= 0.0:
+			set_notice("")
+
+
+func _on_visibility_changed() -> void:
+	if not visible:
+		_flush_volume_commit()
+
+
+func _rebind_existing(data: Dictionary, settings: Dictionary) -> void:
+	_surface.bind_assets(_assets)
+	for row: Button in _row_buttons:
+		if row.has_method("bind_assets"):
+			row.bind_assets(_assets)
+	_commander.setup(data, _assets)
+	if _volume != null and settings.has("volume"):
+		_volume.set_block_signals(true)
+		_volume.value = float(settings["volume"])
+		_volume.set_block_signals(false)
+		_pending_volume = _volume.value
+	set_assistance(settings)
+	if _objective_body != null:
+		_objective_body.text = str(data["story"]["objective"]["text"])
+	if _help_body != null:
+		_help_body.text = "\n\n".join(data["controls"]["opening"])
+	_layout()
+
+
+func _build_main_page() -> void:
+	var main: VBoxContainer = _page(_column, "main")
+	_end_turn = _button("结束回合", "end_turn")
+	main.add_child(_end_turn)
+	main.add_child(_button("胜利条件", "objective"))
+	_save = _button("保存进度", "save")
+	main.add_child(_save)
+	_commander_button = _button("指挥官配置", "commander")
+	main.add_child(_commander_button)
+	main.add_child(_button("游戏帮助", "help"))
+	main.add_child(_button("辅助功能", "assistance"))
+	main.add_child(_button("游戏设置", "settings"))
+	_return_title = _button("回主菜单", "return_title")
+	main.add_child(_return_title)
+
+
+func _build_settings_page(settings: Dictionary) -> void:
+	var options_box: VBoxContainer = _page(_column, "settings")
+	_music = _button("音乐", "music")
+	options_box.add_child(_music)
+	options_box.add_child(_label("音量"))
+	_volume = HSlider.new()
+	_volume.name = "Volume"
+	_volume.min_value = 0.0
+	_volume.max_value = 1.0
+	_volume.step = 0.05
+	_volume.value = float(settings.get("volume", 0.45))
+	_pending_volume = _volume.value
+	_volume.custom_minimum_size.y = PixelTokens.MIN_TOUCH_PX
+	_volume.gui_input.connect(_on_volume_gui_input)
+	_volume.value_changed.connect(_on_volume_changed)
+	_volume.drag_ended.connect(func(_changed: bool) -> void: _flush_volume_commit())
+	options_box.add_child(_volume)
+	_map_controls = VBoxContainer.new()
+	_map_controls.add_theme_constant_override("separation", 4)
+	options_box.add_child(_map_controls)
+	_map_controls.add_child(_label("地图缩放"))
+	_zoom = HSlider.new()
+	_zoom.name = "MapZoom"
+	_zoom.step = 0.1
+	_zoom.scrollable = false
+	_zoom.custom_minimum_size.y = PixelTokens.MIN_TOUCH_PX
+	_zoom.gui_input.connect(_touch_slider.bind(_zoom))
+	_zoom.value_changed.connect(func(value: float) -> void: intent.emit("zoom", {"value": value}))
+	_map_controls.add_child(_zoom)
+	_map_controls.add_child(_button("自适应缩放", "fit_map"))
+	_map_controls.add_child(_button("查看全图", "overview"))
+	_speed = _button("", "speed")
+	_speed.name = "GameSpeed"
+	options_box.add_child(_speed)
+	set_game_speed(Engine.time_scale)
+	options_box.add_child(_button("返回", "back"))
+
+
+func _build_speed_page() -> void:
+	var speed_options: VBoxContainer = _page(_column, "speed")
+	speed_options.add_child(_label("游戏速率", true))
+	speed_options.add_child(_label("仅本次运行生效，重启恢复1×。"))
+	for rate: int in GAME_SPEEDS:
+		var choice: Button = _button(
+			"1×（正常）" if rate == 1 else "%d×" % rate, "game_speed", {"value": rate}
+		)
+		choice.name = "Speed_%d" % rate
+		speed_options.add_child(choice)
+	speed_options.add_child(_button("返回", "back"))
+
+
+func _build_assistance_page(settings: Dictionary) -> void:
+	var assistance: VBoxContainer = _page(_column, "assistance")
+	assistance.add_child(_label("辅助功能", true))
+	for option: Array in [["经验共享", "share_experience"], ["升级全属性", "full_growth"]]:
+		var toggle: Button = _button(option[0], "assistance_toggle", {"key": option[1]}, true)
+		toggle.name = option[1]
+		_assistance_buttons[option[1]] = toggle
+		assistance.add_child(toggle)
+	set_assistance(settings)
+	_assisted_victory = _button("直接通关", "confirm_victory", {}, true)
+	_assisted_victory.name = "AssistedVictory"
+	assistance.add_child(_assisted_victory)
+	assistance.add_child(_label("直接通关需确认后生效。"))
+	assistance.add_child(_button("返回", "back"))
+
+
+func _build_confirm_victory_page() -> void:
+	var confirmation: VBoxContainer = _page(_column, "confirm_victory")
+	confirmation.add_child(_label("确定直接通关当前关卡？", true))
+	confirmation.add_child(_label("将进入胜利剧情与路线选择。"))
+	confirmation.add_child(_button("确认通关", "assisted_victory"))
+	confirmation.add_child(_button("取消", "back"))
+
+
+func _build_info_pages(data: Dictionary) -> void:
+	var objective: VBoxContainer = _page(_column, "objective")
+	objective.add_child(_label("胜利条件", true))
+	_objective_body = _label(str(data["story"]["objective"]["text"]))
+	objective.add_child(_objective_body)
+	objective.add_child(_button("返回", "back"))
+	var help: VBoxContainer = _page(_column, "help")
+	help.add_child(_label("游戏帮助", true))
+	_help_body = _label("\n\n".join(data["controls"]["opening"]))
+	help.add_child(_help_body)
+	help.add_child(_button("返回", "back"))
+
+
+func _on_volume_changed(value: float) -> void:
+	_pending_volume = value
+	_volume_dirty = true
+	_volume_debounce_remaining = VOLUME_DEBOUNCE_SEC
+	intent.emit("volume", {"value": value, "commit": false})
+
+
+func _on_volume_gui_input(event: InputEvent) -> void:
+	_touch_slider(event, _volume)
+	if event is InputEventScreenTouch and not event.pressed:
+		_flush_volume_commit()
+	elif (
+		event is InputEventMouseButton
+		and event.button_index == MOUSE_BUTTON_LEFT
+		and not event.pressed
+	):
+		_flush_volume_commit()
+
+
+func _flush_volume_commit() -> void:
+	if not _volume_dirty:
+		return
+	_volume_dirty = false
+	_volume_debounce_remaining = 0.0
+	intent.emit("volume", {"value": _pending_volume, "commit": true})
+
+
+func _touch_slider(event: InputEvent, slider: HSlider) -> void:
+	if event is InputEventScreenTouch:
+		if not event.pressed:
+			if _slider_touches.get(slider, -1) == event.index:
+				_slider_touches.erase(slider)
+			return
+		if not _slider_touches.has(slider):
+			_slider_touches[slider] = event.index
+	elif not event is InputEventScreenDrag:
+		return
+	if _slider_touches.get(slider, -1) != event.index:
+		return
+	var grabber: Texture2D = slider.get_theme_icon("grabber")
+	var inset: float = (grabber.get_width() * 0.5) if grabber != null else 8.0
+	slider.ratio = clampf(
+		(event.position.x - inset) / maxf(1.0, slider.size.x - inset * 2.0), 0.0, 1.0
+	)
+	slider.accept_event()
+
+
+func _apply_scale_styles() -> void:
+	var u: int = maxi(1, _px_scale)
+	_surface.set_px_scale(u)
+	var pad_x: int = 8 * u
+	var pad_y: int = 7 * u
+	panel.add_theme_stylebox_override("panel", PixelTheme.empty_box(float(pad_x), float(pad_y)))
+	var head_sz: int = PixelTokens.font_size("heading", u)
+	var body_sz: int = PixelTokens.font_size("body", u)
+	for h_lbl: Label in _headings:
+		h_lbl.add_theme_font_size_override("font_size", head_sz)
+	for b_lbl: Label in _body_labels:
+		b_lbl.add_theme_font_size_override("font_size", body_sz)
+	for row: Button in _row_buttons:
+		if row.has_method("set_px_scale"):
+			row.set_px_scale(u)
+		else:
+			row.add_theme_font_size_override("font_size", body_sz)
+			row.custom_minimum_size.y = maxf(PixelTokens.MIN_TOUCH_PX, float(16 * u))
+
+
+func _layout() -> void:
+	if panel == null:
+		return
+	var safe: Rect2 = _safe if _safe.has_area() else Rect2(Vector2.ZERO, size)
+	if not safe.has_area():
+		return
+	var next_scale: int = PixelTokens.integer_scale(safe)
+	if next_scale != _px_scale:
+		_px_scale = next_scale
+		_apply_scale_styles()
+	if _commander != null:
+		_commander.position = safe.position
+		_commander.size = safe.size
+		_commander.set_safe_area(safe)
+	var u: int = maxi(1, _px_scale)
+	var margin_x: float = float(8 * u)
+	var margin_y: float = float(8 * u)
+	var desired_w: float = float(116 * u) if page == "main" else float(196 * u)
+	var max_w: float = maxf(96.0, safe.size.x - margin_x * 2.0)
+	var panel_w: float = minf(desired_w, max_w)
+	_column.custom_minimum_size.x = maxf(48.0, panel_w - float(18 * u))
+	var pad_total_y: float = float(14 * u)
+	var content_h: float = _column.get_combined_minimum_size().y + pad_total_y
+	var max_h: float = maxf(72.0, safe.size.y - margin_y * 2.0)
+	var panel_h: float = minf(content_h, max_h)
+	panel.size = Vector2(panel_w, panel_h)
+	panel.position = safe.get_center() - panel.size * 0.5
+
+
+func _page(parent: VBoxContainer, key: String) -> VBoxContainer:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 4)
+	parent.add_child(box)
+	_pages[key] = box
+	return box
+
+
+func _button(
+	label_text: String, kind: String, details: Dictionary = {}, toggle: bool = false
+) -> Button:
+	var button: Button
+	if toggle:
+		var chk := CheckButton.new()
+		chk.text = label_text
+		chk.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		chk.custom_minimum_size = Vector2(140.0, PixelTokens.MIN_TOUCH_PX)
+		NavigableView.connect_hover_focus(chk)
+		button = chk
+	else:
+		var row := PixelRowButton.new()
+		row.bind_assets(_assets)
+		row.set_px_scale(_px_scale)
+		row.configure(label_text)
+		button = row
+	button.pressed.connect(
+		func() -> void:
+			_choose(kind, details.merged({"value": button.button_pressed}) if toggle else details)
+	)
+	_row_buttons.append(button)
+	return button
+
+
+func _choose(kind: String, details: Dictionary) -> void:
+	if _title_context and kind in ["assistance", "confirm_victory"]:
+		return
+	if (
+		kind
+		in ["settings", "objective", "help", "commander", "assistance", "confirm_victory", "speed"]
+	):
+		show_page(kind)
+	elif kind == "back":
+		if not go_back():
+			intent.emit("close", {})
+	else:
+		intent.emit(kind, details)
+
+
+func _label(label_text: String, heading: bool = false) -> Label:
+	var label := Label.new()
+	label.text = label_text
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.add_theme_color_override(
+		"font_color", PixelTokens.TEXT_GOLD if heading else PixelTokens.TEXT_PRIMARY
+	)
+	label.add_theme_color_override("font_shadow_color", PixelTokens.TEXT_SHADOW)
+	if heading:
+		_headings.append(label)
+	else:
+		_body_labels.append(label)
+	return label

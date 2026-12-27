@@ -1,0 +1,6 @@
+{
+  "defaultChapter": "chapter_1",
+  "chapters": {
+    "chapter_1": "res://content/chapter_1/chapter.json"
+  }
+}

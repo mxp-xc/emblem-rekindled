@@ -1,0 +1,4 @@
+# Generated runtime snapshots are deterministically serialized by emblem_dev tools.
+/game/content/**/generated/**
+/game/tests/fixtures/chapter_1_native*.json
+/game/tests/fixtures/chapter_1_battle_miss.json
