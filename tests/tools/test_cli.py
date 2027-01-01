@@ -194,17 +194,14 @@ class NativeCliTest(unittest.TestCase):
         with zipfile.ZipFile(tpz, "w") as archive:
             for name in delivery.FILES:
                 archive.writestr(
-                    "templates/" + name, "4.7.2.stable" if name == "version.txt" else name
+                    "templates/" + name, "4.8.stable" if name == "version.txt" else name
                 )
-        with (
-            patch.object(delivery, "ROOT", self.directory),
-            patch.object(delivery.hashlib, "file_digest") as digest,
-        ):
-            digest.return_value.hexdigest.return_value = delivery.TEMPLATE_SHA
+        templates_root = self.directory / "godot_templates"
+        with patch.object(delivery, "godot_export_templates_root", return_value=templates_root):
             result = self.invoke("build", "templates", str(tpz))
             self.assertEqual(result.exit_code, 0, result.output)
         self.assertEqual(
-            {p.name for p in (self.directory / "build/templates/4.7.2.stable").iterdir()},
+            {p.name for p in (templates_root / "4.8.stable").iterdir()},
             set(delivery.FILES),
         )
         with patch.object(delivery, "verify_android") as check:

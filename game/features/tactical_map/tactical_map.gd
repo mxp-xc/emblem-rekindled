@@ -25,7 +25,7 @@ const FIELD_COLORS: Dictionary = {
 	"enemy": PixelTokens.FACTION_ENEMY,
 	"attack": PixelTokens.HP_LOW,
 	"heal": PixelTokens.FACTION_ALLY,
-	"trade": PixelTokens.BORDER_GOLD,
+	"trade": PixelTokens.FIELD_TRADE,
 }
 const ACTED_GRAYSCALE_SHADER: String = """shader_type canvas_item;
 void fragment() {
@@ -521,12 +521,16 @@ func _draw_batched_fields(origin: Vector2, tile_px: float, zoom_f: float) -> voi
 			for cell: Vector2i in movement:
 				draw_texture_rect(fill_tex, Rect2(origin + Vector2(cell) * tile_px, tile_sz), false)
 		var base_col: Color = FIELD_COLORS.get(range_kind, PixelTokens.FACTION_PLAYER)
-		var border_col := Color(base_col.lightened(0.35), 0.9)
+		var border_col := Color(
+			base_col.lightened(0.45 if range_kind == "trade" else 0.35),
+			0.98 if range_kind == "trade" else 0.9
+		)
+		var border_w: float = line_w * (2.0 if range_kind == "trade" else 1.0)
 		var inset := Vector2.ONE * zoom_f
 		var inner_sz := Vector2.ONE * float(Constants.TILE_PIXELS - 2) * zoom_f
 		for cell: Vector2i in movement:
 			var r := Rect2(origin + Vector2(cell) * tile_px + inset, inner_sz)
-			draw_rect(r, border_col, false, line_w)
+			draw_rect(r, border_col, false, border_w)
 	if not affected_cells.is_empty():
 		var aoe_fill := Color(PixelTokens.TEXT_WARNING, 0.42)
 		for cell: Vector2i in affected_cells:
@@ -727,9 +731,11 @@ func _build_range_textures() -> void:
 		var col: Color = FIELD_COLORS[kind]
 		var image := Image.create_empty(px, px, false, Image.FORMAT_RGBA8)
 		image.fill(Color.TRANSPARENT)
+		var hi_alpha: float = 0.72 if kind == "trade" else 0.56
+		var lo_alpha: float = 0.38 if kind == "trade" else 0.22
 		for y: int in range(1, px - 1):
 			for x: int in range(1, px - 1):
-				image.set_pixel(x, y, Color(col, 0.56 if (x + y) % 2 == 0 else 0.22))
+				image.set_pixel(x, y, Color(col, hi_alpha if (x + y) % 2 == 0 else lo_alpha))
 		_range_textures[kind] = ImageTexture.create_from_image(image)
 
 

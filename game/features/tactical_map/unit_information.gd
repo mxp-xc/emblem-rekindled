@@ -30,7 +30,6 @@ var _header_surface: Control = null
 var _header_overlay: Control = null
 var _tab_strip: Control = null
 var _body_frame: PanelContainer = null
-var _body_surface: Control = null
 var _softkeys: Control = null
 var _hp_bar: Control = null
 var _portrait: TextureRect = null
@@ -65,7 +64,6 @@ func setup(data: Dictionary, shared_assets: RefCounted = null) -> void:
 		_assets.bind_content(data)
 	if _body_frame != null:
 		_header_surface.bind_assets(_assets)
-		_body_surface.bind_assets(_assets)
 		_tab_strip.bind_assets(_assets)
 		_softkeys.bind_assets(_assets)
 		_sync_page_titles()
@@ -117,7 +115,6 @@ func setup(data: Dictionary, shared_assets: RefCounted = null) -> void:
 	add_child(_tab_strip)
 	_body_frame = PanelContainer.new()
 	add_child(_body_frame)
-	_body_surface = _create_surface("BodySurface", "inset", _body_frame)
 	body = VBoxContainer.new()
 	body.name = "Body"
 	body.add_theme_constant_override("separation", PixelTokens.SPACE_XS)
@@ -411,7 +408,7 @@ func _layout() -> void:
 	_px_scale = PixelTokens.integer_scale(area)
 	var u: int = maxi(1, _px_scale)
 	var factor: float = maxf(1.0, area.size.x / PixelTokens.NATIVE_WIDTH)
-	for ctrl: Control in [_header_surface, _body_surface, _tab_strip, _hp_bar, _softkeys]:
+	for ctrl: Control in [_header_surface, _tab_strip, _hp_bar, _softkeys]:
 		ctrl.call("set_px_scale", u)
 	var header_h: float = 54.0 * factor
 	var tab_h: float = maxf(PixelTokens.MIN_TOUCH_PX, float(19 * u))
@@ -448,10 +445,10 @@ func _layout() -> void:
 	var body_bot: float = detail.position.y if detail_visible else _softkeys.position.y
 	_body_frame.position = Vector2(area.position.x, body_top)
 	_body_frame.size = Vector2(area.size.x, maxf(48.0, body_bot - body_top))
-	var mx: int = (PixelSurface.BORDER_LAYERS + 2) * u
-	var my: int = (PixelSurface.BORDER_LAYERS + 1) * u
+	var mx: int = 4 * u
+	var my: int = 3 * u
 	var body_box := StyleBoxFlat.new()
-	body_box.bg_color = Color.TRANSPARENT
+	body_box.bg_color = PixelTokens.BG_DEEP
 	body_box.content_margin_left = mx
 	body_box.content_margin_right = mx
 	body_box.content_margin_top = my

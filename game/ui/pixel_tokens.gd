@@ -33,10 +33,11 @@ const TEXT_POSITIVE := Color("#8be28b")
 const TEXT_WARNING := Color("#f5b855")
 const TEXT_SHADOW := Color(0.03, 0.05, 0.08, 0.92)
 
-# --- 阵营语义色 ---
+# --- 阵营与范围语义色 ---
 const FACTION_PLAYER := Color("#3b82f6")
 const FACTION_ALLY := Color("#2ea86f")
 const FACTION_ENEMY := Color("#d94c4c")
+const FIELD_TRADE := Color("#00d8ff")
 
 # --- 金属边框与交互行状态色 ---
 const BORDER_OUTER := Color("#0a0f18")

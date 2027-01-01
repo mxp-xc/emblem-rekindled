@@ -138,13 +138,12 @@ uv run er check restore-config
 
 ## 构建、预览与实际版本验证
 
-需已有 Godot 4.7.2 与对应导出模板。模板归档从[官方 4.7.2 发布页](https://github.com/godotengine/godot-builds/releases/tag/4.7.2-stable)
-取得；命令检查固定版本与 SHA-256 身份，不自动下载。
+需已有 Godot 与对应版本的导出模板（导出配置不绑定固定版本，统一读取 Godot 系统默认模板目录，所有 worktree 共享同一份模板）。
 Android 另需在 Godot 编辑器 Export → Android 配置已有 Java SDK、Android SDK。
 
 | 命令                     | 参数与输出                                                                                                                                        |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `er build templates TPZ` | 必填已有 `Godot_v4.7.2-stable_export_templates.tpz`；只提取 Android、单线程 Web 与 ICU 到 `build/templates/4.7.2.stable/`                         |
+| `er build templates TPZ` | 必填已有导出模板 `.tpz`（可选 `--sha256` 校验）；按归档内版本号提取 Android、单线程 Web 与 ICU 到 Godot 系统默认模板目录                        |
 | `er build web`           | 可选 `--release`（默认 debug 便于调试探针与本机导出）；发布 `build/web/index.html`、`build/web/<buildId>/` 与 `build-info.json` |
 | `er build android`       | 可选 `--release`（默认 debug）；发布 `build/android/emblem-rekindled.apk` 与 `build-info.json` |
 | `er serve`               | 可选 `--port INTEGER`，默认8765；只监听 `127.0.0.1`，前提是已有 Web 导出                                                                          |

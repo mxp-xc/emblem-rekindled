@@ -3,9 +3,11 @@
 import gzip
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import uuid
 import zipfile
@@ -30,7 +32,7 @@ MUSIC_FIELDS = (
     "victoryMusic",
     "defeatMusic",
 )
-TEMPLATE_SHA = "f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011"
+TEMPLATE_VERSION_RE = re.compile(r"^\d+\.\d+(?:\.\d+)?\.[A-Za-z0-9._-]+$")
 FILES = (
     "android_debug.apk",
     "android_release.apk",
@@ -268,15 +270,31 @@ def export(platform: str, *, release: bool = False) -> dict:
     return identity
 
 
-def prepare_templates(tpz: Path) -> Path:
-    """Validate and extract pinned Godot export templates from a local .tpz archive."""
-    with tpz.open("rb") as source:
-        if hashlib.file_digest(source, "sha256").hexdigest() != TEMPLATE_SHA:
-            raise ValueError("Godot template SHA-256 mismatch")
-    target = ROOT / "build/templates/4.7.2.stable"
+def godot_export_templates_root() -> Path:
+    """Return the platform-default Godot export templates directory shared across worktrees."""
+    if sys.platform == "darwin":
+        return Path.home() / "Library/Application Support/Godot/export_templates"
+    if sys.platform == "win32":
+        appdata = os.environ.get("APPDATA")
+        base = Path(appdata) if appdata else Path.home() / "AppData/Roaming"
+        return base / "Godot/export_templates"
+    xdg_data = os.environ.get("XDG_DATA_HOME")
+    base = Path(xdg_data) if xdg_data else Path.home() / ".local/share"
+    return base / "godot/export_templates"
+
+
+def prepare_templates(tpz: Path, sha256: str | None = None) -> Path:
+    """Extract Godot export templates into the system default directory keyed by archive version."""
+    if sha256 is not None:
+        with tpz.open("rb") as source:
+            actual = hashlib.file_digest(source, "sha256").hexdigest()
+            if actual != sha256.strip().lower():
+                raise ValueError("Godot template SHA-256 mismatch")
     with zipfile.ZipFile(tpz) as archive:
-        if archive.read("templates/version.txt").strip() != b"4.7.2.stable":
-            raise ValueError("Godot template version mismatch")
+        version = archive.read("templates/version.txt").decode("utf-8").strip()
+        if not TEMPLATE_VERSION_RE.fullmatch(version):
+            raise ValueError(f"Invalid Godot template version: {version!r}")
+        target = godot_export_templates_root() / version
         target.mkdir(parents=True, exist_ok=True)
         for name in FILES:
             (target / name).write_bytes(archive.read("templates/" + name))

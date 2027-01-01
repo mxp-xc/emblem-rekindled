@@ -206,34 +206,32 @@ class DeliveryTest(unittest.TestCase):
     def test_template_digest_and_version_fail_before_output(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            templates_root = root / "godot_templates"
             tpz = root / "templates.tpz"
             with zipfile.ZipFile(tpz, "w") as archive:
-                archive.writestr("templates/version.txt", "wrong-version")
-            with patch.object(delivery, "ROOT", root):
+                archive.writestr("templates/version.txt", "../bad-version")
+            with patch.object(delivery, "godot_export_templates_root", return_value=templates_root):
                 with self.assertRaisesRegex(ValueError, "SHA-256"):
+                    delivery.prepare_templates(tpz, sha256="0" * 64)
+                self.assertFalse(templates_root.exists())
+                with self.assertRaisesRegex(ValueError, "version"):
                     delivery.prepare_templates(tpz)
-                self.assertFalse((root / "build").exists())
-                with patch.object(delivery.hashlib, "file_digest") as digest:
-                    digest.return_value.hexdigest.return_value = delivery.TEMPLATE_SHA
-                    with self.assertRaisesRegex(ValueError, "version"):
-                        delivery.prepare_templates(tpz)
-                self.assertFalse((root / "build").exists())
+                self.assertFalse(templates_root.exists())
 
     def test_template_selection_uses_native_function(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            templates_root = root / "godot_templates"
             tpz = root / "templates.tpz"
             with zipfile.ZipFile(tpz, "w") as archive:
                 for name in delivery.FILES:
                     archive.writestr(
-                        "templates/" + name, "4.7.2.stable" if name == "version.txt" else name
+                        "templates/" + name, "4.8.stable" if name == "version.txt" else name
                     )
                 archive.writestr("templates/unselected", "ignored")
-            with patch.object(delivery, "ROOT", root):
-                with patch.object(delivery.hashlib, "file_digest") as digest:
-                    digest.return_value.hexdigest.return_value = delivery.TEMPLATE_SHA
-                    delivery.prepare_templates(tpz)
-            target = root / "build/templates/4.7.2.stable"
+            with patch.object(delivery, "godot_export_templates_root", return_value=templates_root):
+                delivery.prepare_templates(tpz)
+            target = templates_root / "4.8.stable"
             self.assertEqual({p.name for p in target.iterdir()}, set(delivery.FILES))
 
     def test_identity_is_read_from_apk(self):
