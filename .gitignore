@@ -14,3 +14,4 @@ temp/
 /node_modules
 /.ruff_cache/
 __pycache__/
+.openidea
