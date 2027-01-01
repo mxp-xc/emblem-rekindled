@@ -215,6 +215,22 @@ class WorkspaceTest(unittest.TestCase):
                 workspace.setup(self.target)
             self.assertEqual([c.args[0][0] for c in self.run.call_args_list], ["git", "uv"])
 
+    def test_sync_main_worktree_links_local_files_js_and_copies_env_idempotently(self):
+        (self.source / "AGENTS.local.md").write_text("machine settings")
+        (self.source / ".env.local").write_text("TOKEN=1\n")
+        with patch.object(workspace, "main_worktree", return_value=self.source):
+            first = workspace.sync_main_worktree(self.target)
+            second = workspace.sync_main_worktree(self.target)
+        self.assertEqual(len(first), 3)
+        self.assertEqual(second, [])
+        self.assertTrue((self.target / "AGENTS.local.md").is_symlink())
+        self.assertEqual(
+            (self.target / "AGENTS.local.md").resolve(), (self.source / "AGENTS.local.md").resolve()
+        )
+        self.assertTrue((self.target / "node_modules").is_symlink())
+        self.assertFalse((self.target / ".env.local").is_symlink())
+        self.assertEqual((self.target / ".env.local").read_text(), "TOKEN=1\n")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -10,6 +10,91 @@ from pathlib import Path
 from .paths import ROOT
 
 LOCAL_FILES = ("AGENTS.local.md",)
+ENV_PREFIXES = (".env",)
+
+
+def main_worktree(root: Path = ROOT) -> Path | None:
+    """Return the main worktree path if root is a linked worktree, else None."""
+    result = subprocess.run(
+        ["git", "-C", str(root), "worktree", "list", "--porcelain"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
+    for line in result.stdout.splitlines():
+        if line.startswith("worktree "):
+            candidate = Path(line.removeprefix("worktree ").strip()).resolve()
+            return candidate if candidate != root.resolve() else None
+    return None
+
+
+def sync_main_worktree(target: Path = ROOT) -> list[str]:
+    """Idempotently link shared local files/node_modules and copy ignored .env* from main."""
+    root = checkout(target)
+    source = main_worktree(root)
+    if source is None:
+        return []
+    actions: list[str] = []
+    for name in LOCAL_FILES:
+        origin, destination = source / name, root / name
+        if not origin.is_file() or origin.is_symlink():
+            continue
+        if destination.exists() or destination.is_symlink():
+            continue
+        ignored(root, (name,))
+        destination.symlink_to(origin)
+        actions.append(f"LINK {destination} -> {origin}")
+    modules = root / "node_modules"
+    if not modules.exists() and not modules.is_symlink():
+        try:
+            compatible_js(root, source)
+            ignored(root, ("node_modules",))
+            modules.symlink_to(source / "node_modules", target_is_directory=True)
+            actions.append(f"LINK {modules} -> {source / 'node_modules'}")
+        except (ValueError, OSError):
+            pass
+    for origin in sorted(source.glob(".env*")):
+        if not origin.is_file() or origin.is_symlink():
+            continue
+        destination = root / origin.name
+        if destination.exists() or destination.is_symlink():
+            continue
+        try:
+            ignored(root, (origin.name,))
+        except ValueError:
+            continue
+        destination.write_bytes(origin.read_bytes())
+        actions.append(f"COPY {destination}")
+    return actions
+
+
+def import_godot_assets(target: Path = ROOT) -> bool:
+    """Import Godot resources once if game/.godot/imported is missing and godot is installed."""
+    root = checkout(target)
+    game_dir = root / "game"
+    if not (game_dir / "project.godot").is_file() or (game_dir / ".godot/imported").is_dir():
+        return False
+    if not shutil.which("godot"):
+        return False
+    subprocess.run(
+        ["godot", "--headless", "--path", str(game_dir), "--import", "--quit"],
+        cwd=root,
+        check=True,
+    )
+    return True
+
+
+def bootstrap(target: Path = ROOT, *, hooks: bool = False, import_godot: bool = True) -> None:
+    """Idempotently initialize a fresh worktree: sync main files, install deps, import Godot."""
+    root = checkout(target)
+    for line in sync_main_worktree(root):
+        print(line)
+    setup(root, hooks=hooks)
+    if import_godot and import_godot_assets(root):
+        print(f"Imported Godot assets: {root / 'game/.godot/imported'}")
+
 
 CONFIGURATION = (
     "pyproject.toml",

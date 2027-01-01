@@ -24,9 +24,14 @@ def workspace_status() -> None:
 
 
 @app.command("init")
-def workspace_init(target: Path, hooks: bool = False) -> None:
-    """从当前安装初始化另一个已有 checkout，不执行目标 Python 文件。"""
-    workspace.setup(target, hooks=hooks)
+def workspace_init(
+    target: Annotated[Path | None, typer.Argument()] = None, hooks: bool = False
+) -> None:
+    """初始化 worktree（无参数时一键同步当前 worktree；指定路径时按旧接口初始化目标 checkout）。"""
+    if target is None:
+        workspace.bootstrap(hooks=hooks)
+    else:
+        workspace.setup(target, hooks=hooks)
 
 
 @app.command("hooks")
