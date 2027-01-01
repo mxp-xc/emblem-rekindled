@@ -83,6 +83,14 @@ var full_growth: bool:
 	set(value):
 		_ctx.full_growth = value
 
+var infinite_action: bool:
+	get:
+		return _ctx.infinite_action
+	set(value):
+		_ctx.infinite_action = value
+		if value and can_save():
+			turns.restore_actions_with_assistance()
+
 var battle_map: RefCounted:
 	get:
 		return _ctx.battle_map

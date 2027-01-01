@@ -21,6 +21,7 @@ func _initialize() -> void:
 	await _test_new_game_world_opening(t, app)
 	var progress: Dictionary = await _test_menus_and_world_screens(t, app)
 	await _test_battle_rebind_idempotency(t, app, progress)
+	await _test_assistance_menu_actions(t, app)
 	app.queue_free()
 	await process_frame
 	quit(t.finish("app shell and navigation e2e"))
@@ -196,3 +197,75 @@ func _test_battle_rebind_idempotency(t: RefCounted, app: Control, progress: Dict
 				found_enemy_anim = true
 				break
 	t.expect(found_enemy_anim, "展开后的 catalog.profiles 可解析敌军世界遭遇战地图动画")
+
+
+func _test_assistance_menu_actions(t: RefCounted, app: Control) -> void:
+	app.world.clear_world_state()
+	app.title_screen.hide()
+	app.world_map_screen.hide()
+	app.cutscene_player.hide()
+	app.set_battlefield_locked(false, true)
+	app.battle_field_active = true
+	var actor_id: int = -1
+	for u: Dictionary in app.battle.units():
+		if int(u["faction"]) == Enums.Faction.PLAYER and bool(u["visible"]):
+			actor_id = int(u["id"])
+			break
+	t.expect(actor_id >= 0, "当前战局存在存活我方单位")
+
+	# 待机后通过辅助菜单“恢复行动”恢复可行动状态
+	t.expect_ok(app.battle.support.wait_unit(actor_id), "我方单位进入待机")
+	t.expect_eq(int(app.battle.unit(actor_id)["action"]), Enums.ActionState.ACTED, "单位已待机")
+	app.set_menu_visible(true)
+	app.menu_layer.show_page("assistance")
+	await process_frame
+	var restore_btn: Button = app.menu_layer.find_child("RestoreActions", true, false)
+	var infinite_btn: Button = app.menu_layer.find_child("infinite_action", true, false)
+	t.expect(restore_btn != null and not restore_btn.disabled, "辅助菜单显示可用的恢复行动按钮")
+	t.expect(infinite_btn != null and not infinite_btn.disabled, "辅助菜单显示可用的无限行动开关")
+	restore_btn.pressed.emit()
+	await process_frame
+	t.expect_eq(int(app.battle.unit(actor_id)["action"]), Enums.ActionState.READY, "点击恢复行动后单位恢复可行动")
+	t.expect(not app.menu_layer.visible, "成功恢复行动后自动关闭菜单回到战场")
+
+	# 通过辅助菜单开启“无限行动”开关：已待机单位立即恢复，后续待机不再进入待机
+	t.expect_ok(app.battle.support.wait_unit(actor_id), "开启无限行动前让单位待机")
+	t.expect_eq(int(app.battle.unit(actor_id)["action"]), Enums.ActionState.ACTED, "开启前单位为 ACTED")
+	app.set_menu_visible(true)
+	var height_before_notice: float = app.menu_layer.panel.size.y
+	app.menu_layer.set_notice("进度已保存。", true)
+	await process_frame
+	t.expect_eq(app.menu_layer.panel.size.y, height_before_notice, "显示独立悬浮保存提示时不改变主菜单高度")
+	var notice_panel: Control = app.menu_layer.find_child("NoticePanel", false, false)
+	t.expect(notice_panel != null and notice_panel.visible, "独立悬浮提示框可见")
+	app.menu_layer.show_page("assistance")
+	await process_frame
+	infinite_btn.button_pressed = true
+	infinite_btn.pressed.emit()
+	await process_frame
+	t.expect(app.battle.infinite_action, "开启无限行动开关后同步到 BattleSession")
+	t.expect_eq(
+		int(app.battle.unit(actor_id)["action"]), Enums.ActionState.READY, "开启无限行动后已待机单位恢复 READY"
+	)
+	t.expect_ok(app.battle.support.wait_unit(actor_id), "开启无限行动后执行待机")
+	t.expect_eq(int(app.battle.unit(actor_id)["action"]), Enums.ActionState.READY, "开启无限行动后不进入待机")
+	# 清理开关
+	infinite_btn.button_pressed = false
+	infinite_btn.pressed.emit()
+	await process_frame
+	t.expect(not app.battle.infinite_action, "关闭无限行动开关后同步关闭")
+	app.set_menu_visible(false)
+
+	# 选中我方单位后按空格键直接打开单位指令菜单
+	var actor: Dictionary = app.battle.unit(actor_id)
+	app.tactical.on_cell_selected(Vector2i(int(actor["x"]), int(actor["y"])))
+	await process_frame
+	t.expect_eq(app.tactical.selected_unit, actor_id, "单击选中我方单位")
+	t.expect(not app.unit_panel.visible, "单击选中时暂不弹出单位指令菜单")
+	var space_evt := InputEventKey.new()
+	space_evt.keycode = KEY_SPACE
+	space_evt.pressed = true
+	app.input_router.handle_input(space_evt)
+	await process_frame
+	t.expect(app.unit_panel.visible, "选中单位后按空格打开单位指令菜单")
+	app.tactical.cancel_selection()

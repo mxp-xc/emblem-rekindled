@@ -42,6 +42,7 @@ func read() -> Dictionary:
 			"music_enabled": bool(data["music_enabled"]),
 			"share_experience": bool(data.get("share_experience", false)),
 			"full_growth": bool(data.get("full_growth", false)),
+			"infinite_action": bool(data.get("infinite_action", false)),
 			"bonus_battle_used": bool(data.get("bonus_battle_used", false)),
 		},
 	}
@@ -57,6 +58,7 @@ func write(settings: Dictionary) -> Dictionary:
 		"music_enabled": bool(settings["music_enabled"]),
 		"share_experience": bool(settings.get("share_experience", false)),
 		"full_growth": bool(settings.get("full_growth", false)),
+		"infinite_action": bool(settings.get("infinite_action", false)),
 		"bonus_battle_used": bool(settings.get("bonus_battle_used", false)),
 	}
 	return AtomicJson.write_json(path, payload, "设置")
@@ -69,6 +71,7 @@ static func default_settings() -> Dictionary:
 		"music_enabled": false,
 		"share_experience": false,
 		"full_growth": false,
+		"infinite_action": false,
 		"bonus_battle_used": false,
 	}
 
@@ -79,5 +82,6 @@ func _valid(settings: Dictionary) -> bool:
 		and settings.get("music_enabled") is bool
 		and settings.get("share_experience", false) is bool
 		and settings.get("full_growth", false) is bool
+		and settings.get("infinite_action", false) is bool
 		and settings.get("bonus_battle_used", false) is bool
 	)

@@ -18,6 +18,7 @@ var gold: int = 0
 var outcome: Dictionary = {}
 var share_experience: bool = false
 var full_growth: bool = false
+var infinite_action: bool = false
 var next_action_id: int = 1
 
 var units: Dictionary = {}
@@ -133,6 +134,23 @@ func take_action_id() -> int:
 	var current: int = next_action_id
 	next_action_id += 1
 	return current
+
+
+# 返回指定单位完成行动或同阶段复活后的行动状态（开启无限行动时我方不进入待机）。
+func acted_state_for(actor: Dictionary) -> int:
+	if infinite_action and int(actor["faction"]) == Enums.Faction.PLAYER:
+		return Enums.ActionState.READY
+	return Enums.ActionState.ACTED
+
+
+# 结束单位本回合行动、清空暂存移动并检查胜负；
+# 先置为 ACTED 以满足依赖待机状态的撤离判定，再按无限行动开关复位。
+func finish_unit_action(actor: Dictionary) -> void:
+	actor["action"] = Enums.ActionState.ACTED
+	pending_move.clear()
+	check_outcome()
+	if outcome.is_empty() and alive(actor):
+		actor["action"] = acted_state_for(actor)
 
 
 # 在尚无胜负结果时重新评估当前战场胜负条件。

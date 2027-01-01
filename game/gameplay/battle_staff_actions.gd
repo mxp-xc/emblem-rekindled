@@ -257,6 +257,4 @@ func _finish_staff(actor: Dictionary, result: Dictionary) -> void:
 		),
 		"loot": [],
 	}
-	actor["action"] = Enums.ActionState.ACTED
-	_ctx.pending_move.clear()
-	_ctx.check_outcome()
+	_ctx.finish_unit_action(actor)

@@ -186,7 +186,7 @@ func finish_defeats(ids: Array) -> Dictionary:
 				actor["hp"] = actor["maxHp"]
 				actor["flags"] = int(actor["flags"]) | Enums.UnitFlag.PHASE_TRIGGERED
 				if int(actor["faction"]) == _ctx.phase:
-					actor["action"] = Enums.ActionState.ACTED
+					actor["action"] = _ctx.acted_state_for(actor)
 				_ctx.item_rules.consume_passive_trait(actor, "revive_ring")
 				(
 					revivals

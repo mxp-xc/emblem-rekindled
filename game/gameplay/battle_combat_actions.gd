@@ -150,6 +150,8 @@ func attack(id: int, target_id: int) -> Dictionary:
 			int(_ctx.units[identity]["flags"]) | int(story_events["flags"][identity])
 		)
 	_ctx.check_outcome()
+	if _ctx.outcome.is_empty() and _ctx.alive(actor):
+		actor["action"] = _ctx.acted_state_for(actor)
 	return {
 		"ok": true,
 		"kind": "combat",
@@ -219,6 +221,8 @@ func cast_map(id: int, instance_id: String, primary_id: int = -1) -> Dictionary:
 	result.merge(defeats, true)
 	result["id"] = _ctx.take_action_id()
 	result["preCombatUnits"] = pre_combat_units
-	result["finalUnits"] = _ctx.units_snapshot()
 	_ctx.check_outcome()
+	if _ctx.outcome.is_empty() and _ctx.alive(actor):
+		actor["action"] = _ctx.acted_state_for(actor)
+	result["finalUnits"] = _ctx.units_snapshot()
 	return result

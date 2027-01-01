@@ -233,10 +233,13 @@ func sync_map_state() -> void:
 	map_hud.set_map_state(state)
 
 
-# 将玩家辅助选项（经验共享/升级全属性）应用至当前战局会话。
+# 将玩家辅助选项（经验共享/升级全属性/无限行动）应用至当前战局会话。
 func apply_assistance() -> void:
 	battle.share_experience = bool(settings.get("share_experience", false))
 	battle.full_growth = bool(settings.get("full_growth", false))
+	battle.infinite_action = bool(settings.get("infinite_action", false))
+	if battle.infinite_action and map != null and battle_field_active:
+		map.set_units(battle.snapshot()["units"])
 
 
 # 切换背景音乐曲目（兼容 AudioStreamMP3 与 AudioStreamOggVorbis 循环设置）。
@@ -662,6 +665,8 @@ func _on_menu_intent(kind: String, details: Dictionary) -> void:
 				menu_layer.show_page("settings")
 		"assistance_toggle":
 			_toggle_assistance(details)
+		"restore_actions":
+			_handle_restore_actions()
 		"overview":
 			map.show_overview()
 			set_menu_visible(false)
@@ -698,7 +703,7 @@ func _toggle_music() -> void:
 func _toggle_assistance(details: Dictionary) -> void:
 	if (
 		menu_layer.page != "assistance"
-		or details.get("key") not in ["share_experience", "full_growth"]
+		or details.get("key") not in ["share_experience", "full_growth", "infinite_action"]
 	):
 		return
 	var updated: Dictionary = settings.merged({details["key"]: details["value"]}, true)
@@ -709,6 +714,28 @@ func _toggle_assistance(details: Dictionary) -> void:
 	else:
 		_report_storage_error(saved)
 	menu_layer.set_assistance(settings)
+
+
+func _handle_restore_actions() -> void:
+	if (
+		busy
+		or title_screen.visible
+		or cutscene_player.visible
+		or not battle_field_active
+		or not world.world_progress.is_empty()
+		or menu_layer.page != "assistance"
+	):
+		return
+	var result: Dictionary = battle.turns.restore_actions_with_assistance()
+	if not result["ok"]:
+		menu_layer.set_notice("请完成当前行动后重试。", true)
+		return
+	if result["units"].is_empty():
+		menu_layer.set_notice("当前没有待机角色。", true)
+		return
+	tactical.reset_selection()
+	map.set_units(battle.snapshot()["units"])
+	set_menu_visible(false)
 
 
 func _handle_assisted_victory() -> void:

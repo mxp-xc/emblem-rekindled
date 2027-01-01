@@ -38,10 +38,13 @@ var _volume: HSlider
 var _speed: Button
 var _map_controls: VBoxContainer
 var _zoom: HSlider
+var _restore_actions: Button
 var _assisted_victory: Button
 var _assistance_buttons: Dictionary = {}
 var _objective_body: Label
 var _help_body: Label
+var _notice_panel: PanelContainer
+var _notice_surface: Control
 var _notice: Label
 var _notice_remaining: float = 0.0
 var _volume_debounce_remaining: float = 0.0
@@ -91,10 +94,24 @@ func setup(data: Dictionary, settings: Dictionary, shared_assets: RefCounted = n
 	_build_assistance_page(settings)
 	_build_confirm_victory_page()
 	_build_info_pages(data)
+	_notice_panel = PanelContainer.new()
+	_notice_panel.name = "NoticePanel"
+	_notice_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_notice_panel)
+	_notice_surface = PixelSurface.new()
+	_notice_surface.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_notice_surface.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_notice_surface.set_variant("card")
+	_notice_surface.set_show_corners(false)
+	_notice_surface.set_show_shadow(true)
+	_notice_surface.bind_assets(_assets)
+	_notice_panel.add_child(_notice_surface)
 	_notice = _label("", false)
+	_notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_notice.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_notice.add_theme_color_override("font_color", PixelTokens.TEXT_GOLD)
-	_notice.hide()
-	_column.add_child(_notice)
+	_notice_panel.add_child(_notice)
+	_notice_panel.hide()
 	panel.minimum_size_changed.connect(_layout)
 	resized.connect(_layout)
 	visibility_changed.connect(_on_visibility_changed)
@@ -127,6 +144,7 @@ func present(
 	_return_title.disabled = not can_save
 	_end_turn.disabled = not can_save
 	_commander_button.disabled = not can_save
+	_restore_actions.disabled = at_title or not can_save
 	_assisted_victory.disabled = at_title or not can_save
 	show()
 	show_page("settings" if at_title else "main")
@@ -144,8 +162,8 @@ func show_page(value: String) -> void:
 		_page_focus[page] = focused
 	page = value
 	_slider_touches.clear()
-	if _notice != null:
-		_notice.hide()
+	if _notice_panel != null:
+		_notice_panel.hide()
 	_notice_remaining = 0.0
 	if _commander != null:
 		if page == "commander":
@@ -231,18 +249,20 @@ func set_game_speed(value: float) -> void:
 		_speed.text = label_text
 
 
-# 同步持久化辅助功能开关（经验共享、升级全属性）的选中状态。
+# 同步持久化辅助功能开关（经验共享、升级全属性、无限行动）的选中状态。
 func set_assistance(settings: Dictionary) -> void:
 	for key: String in _assistance_buttons:
 		var btn: BaseButton = _assistance_buttons[key]
 		btn.set_pressed_no_signal(bool(settings.get(key, false)))
 
 
-# 显示底部内联操作提示或错误文案（transient=true 时 2 秒后自动消隐）。
+# 显示独立悬浮操作提示或错误文案（transient=true 时 2 秒后自动消隐），不改变主菜单高度。
 func set_notice(message_text: String, transient: bool = false) -> void:
 	_notice.text = message_text
-	_notice.visible = not message_text.is_empty()
-	_notice_remaining = 2.0 if transient and not message_text.is_empty() else 0.0
+	var has_msg: bool = not message_text.is_empty()
+	_notice.visible = has_msg
+	_notice_panel.visible = has_msg
+	_notice_remaining = 2.0 if transient and has_msg else 0.0
 	_layout()
 
 
@@ -275,6 +295,8 @@ func _on_visibility_changed() -> void:
 
 func _rebind_existing(data: Dictionary, settings: Dictionary) -> void:
 	_surface.bind_assets(_assets)
+	if _notice_surface != null:
+		_notice_surface.bind_assets(_assets)
 	for row: Button in _row_buttons:
 		if row.has_method("bind_assets"):
 			row.bind_assets(_assets)
@@ -362,12 +384,19 @@ func _build_speed_page() -> void:
 func _build_assistance_page(settings: Dictionary) -> void:
 	var assistance: VBoxContainer = _page(_column, "assistance")
 	assistance.add_child(_label("辅助功能", true))
-	for option: Array in [["经验共享", "share_experience"], ["升级全属性", "full_growth"]]:
+	for option: Array in [
+		["经验共享", "share_experience"],
+		["升级全属性", "full_growth"],
+		["无限行动", "infinite_action"],
+	]:
 		var toggle: Button = _button(option[0], "assistance_toggle", {"key": option[1]}, true)
 		toggle.name = option[1]
 		_assistance_buttons[option[1]] = toggle
 		assistance.add_child(toggle)
 	set_assistance(settings)
+	_restore_actions = _button("恢复行动", "restore_actions")
+	_restore_actions.name = "RestoreActions"
+	assistance.add_child(_restore_actions)
 	_assisted_victory = _button("直接通关", "confirm_victory", {}, true)
 	_assisted_victory.name = "AssistedVictory"
 	assistance.add_child(_assisted_victory)
@@ -449,6 +478,11 @@ func _apply_scale_styles() -> void:
 	var pad_x: int = 8 * u
 	var pad_y: int = 7 * u
 	panel.add_theme_stylebox_override("panel", PixelTheme.empty_box(float(pad_x), float(pad_y)))
+	if _notice_surface != null:
+		_notice_surface.set_px_scale(u)
+		_notice_panel.add_theme_stylebox_override(
+			"panel", PixelTheme.empty_box(float(8 * u), float(5 * u))
+		)
 	var head_sz: int = PixelTokens.font_size("heading", u)
 	var body_sz: int = PixelTokens.font_size("body", u)
 	for h_lbl: Label in _headings:
@@ -483,13 +517,32 @@ func _layout() -> void:
 	var desired_w: float = float(116 * u) if page == "main" else float(196 * u)
 	var max_w: float = maxf(96.0, safe.size.x - margin_x * 2.0)
 	var panel_w: float = minf(desired_w, max_w)
-	_column.custom_minimum_size.x = maxf(48.0, panel_w - float(18 * u))
+	var col_w: float = maxf(48.0, panel_w - float(18 * u))
+	_column.custom_minimum_size.x = col_w
+	# 避免隐藏的自动换行 Label 在首帧以 0 宽度计算最小高度，导致菜单面板异常拉长。
+	for lbl: Label in _headings:
+		if lbl.visible:
+			lbl.size.x = col_w
+	for lbl: Label in _body_labels:
+		if lbl.visible:
+			lbl.size.x = col_w
 	var pad_total_y: float = float(14 * u)
 	var content_h: float = _column.get_combined_minimum_size().y + pad_total_y
 	var max_h: float = maxf(72.0, safe.size.y - margin_y * 2.0)
 	var panel_h: float = minf(content_h, max_h)
 	panel.size = Vector2(panel_w, panel_h)
 	panel.position = safe.get_center() - panel.size * 0.5
+	if _notice_panel != null and _notice_panel.visible:
+		var notice_pad_x: float = float(16 * u)
+		var notice_pad_y: float = float(10 * u)
+		var notice_w: float = minf(maxf(panel_w, float(132 * u)), max_w)
+		_notice.size.x = maxf(48.0, notice_w - notice_pad_x)
+		var notice_h: float = _notice.get_combined_minimum_size().y + notice_pad_y
+		_notice_panel.size = Vector2(notice_w, notice_h)
+		var desired_y: float = panel.position.y + panel.size.y + float(4 * u)
+		if desired_y + notice_h > safe.end.y - margin_y:
+			desired_y = safe.end.y - margin_y - notice_h
+		_notice_panel.position = Vector2(safe.get_center().x - notice_w * 0.5, desired_y)
 
 
 func _page(parent: VBoxContainer, key: String) -> VBoxContainer:
@@ -526,7 +579,7 @@ func _button(
 
 
 func _choose(kind: String, details: Dictionary) -> void:
-	if _title_context and kind in ["assistance", "confirm_victory"]:
+	if _title_context and kind in ["assistance", "confirm_victory", "restore_actions"]:
 		return
 	if (
 		kind

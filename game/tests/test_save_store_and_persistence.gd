@@ -87,6 +87,7 @@ func _test_settings_store(t: RefCounted) -> void:
 		"music_enabled": true,
 		"share_experience": true,
 		"full_growth": true,
+		"infinite_action": true,
 		"bonus_battle_used": true,
 	}
 	t.expect_ok(store.write(custom), "写入自定义设置")
@@ -94,5 +95,6 @@ func _test_settings_store(t: RefCounted) -> void:
 	t.expect_ok(reloaded, "重读自定义设置")
 	t.expect(not bool(reloaded["missing"]), "已存文件 missing = false")
 	t.expect_eq(bool(reloaded["settings"]["share_experience"]), true, "经验共享开关持久化")
+	t.expect_eq(bool(reloaded["settings"]["infinite_action"]), true, "无限行动开关持久化")
 	t.expect_eq(bool(reloaded["settings"]["bonus_battle_used"]), true, "特典开关持久化")
 	t.expect_fail(store.write({"volume": 2.5, "music_enabled": true}), "越界音量被拒绝")

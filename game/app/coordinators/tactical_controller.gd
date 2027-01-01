@@ -150,6 +150,26 @@ func on_cell_double_clicked(cell: Vector2i) -> void:
 	_cfg.layout_all.call()
 
 
+# 键盘确认快捷键：打开当前已选中单位的指令菜单（与双击该单位效果一致）。
+func open_selected_unit_menu() -> void:
+	if (
+		bool(_cfg.is_busy.call())
+		or selected_unit < 0
+		or _cfg.unit_panel.visible
+		or _cfg.target_selection.visible
+		or _cfg.item_actions.visible
+		or _cfg.exchange_screen.visible
+	):
+		return
+	var actor: Dictionary = _battle.unit(selected_unit)
+	if actor.is_empty():
+		return
+	_cfg.map.selected = Vector2i(int(actor["x"]), int(actor["y"]))
+	refresh_selection()
+	_cfg.unit_panel.show()
+	_cfg.layout_all.call()
+
+
 # 按当前选中单位刷新指令菜单可用项与地图 HUD。
 func refresh_selection() -> void:
 	var actor: Dictionary = _battle.unit(selected_unit)

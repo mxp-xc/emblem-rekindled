@@ -48,6 +48,8 @@ class Config:
 	var on_cancel_selection: Callable
 	# () -> void：打开选中单位详情快捷键
 	var on_unit_info_shortcut: Callable
+	# () -> void：对当前已选中单位按确认键打开指令菜单
+	var on_confirm_selected_unit: Callable
 
 
 var _cfg: Config
@@ -218,6 +220,17 @@ func _handle_key(event: InputEventKey) -> void:
 			_cfg.host.get_viewport().set_input_as_handled()
 			return
 	var busy: bool = bool(_cfg.is_busy.call())
+	if (
+		owner == null
+		and not busy
+		and bool(_cfg.has_selected_unit.call())
+		and event.pressed
+		and not event.echo
+		and event.keycode in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER]
+	):
+		_cfg.on_confirm_selected_unit.call()
+		_cfg.host.get_viewport().set_input_as_handled()
+		return
 	if (
 		(owner == null or owner == _cfg.unit_panel)
 		and not busy

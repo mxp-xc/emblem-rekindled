@@ -56,6 +56,7 @@ static func build_coordinators(shell: Control) -> void:
 	router_cfg.on_unit_menu_back = func() -> void: shell.tactical.back_from_unit_menu()
 	router_cfg.on_cancel_selection = func() -> void: shell.tactical.cancel_selection()
 	router_cfg.on_unit_info_shortcut = func() -> void: shell.tactical.show_information()
+	router_cfg.on_confirm_selected_unit = func() -> void: shell.tactical.open_selected_unit_menu()
 	shell.input_router = UiInputRouter.new(router_cfg)
 
 	var dir_cfg := BattleDirector.Config.new()

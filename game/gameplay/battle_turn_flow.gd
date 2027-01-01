@@ -159,6 +159,22 @@ func step_automatic_action() -> Dictionary:
 	}
 
 
+# 辅助菜单“恢复行动”命令：将当前玩家阶段所有存活且已待机的我方单位重置为可行动状态。
+func restore_actions_with_assistance() -> Dictionary:
+	if not _session.can_save():
+		return SchemaChecks.failure("BATTLE_NOT_READY")
+	var restored: Array[int] = []
+	for actor: Dictionary in _ctx.units.values():
+		if (
+			_ctx.alive(actor)
+			and int(actor["faction"]) == Enums.Faction.PLAYER
+			and int(actor["action"]) == Enums.ActionState.ACTED
+		):
+			actor["action"] = Enums.ActionState.READY
+			restored.append(int(actor["id"]))
+	return {"ok": true, "kind": "restore_actions", "units": restored}
+
+
 # 辅助菜单“本关必胜”快捷胜利命令（仅在玩家稳定态可用）。
 func win_with_assistance() -> Dictionary:
 	if not _session.can_save():

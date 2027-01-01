@@ -38,9 +38,7 @@ func wait_unit(id: int) -> Dictionary:
 				}
 			else:
 				result["location"] = _claim_location_item(id, location, reward)
-	_ctx.units[id]["action"] = Enums.ActionState.ACTED
-	_ctx.pending_move.clear()
-	_ctx.check_outcome()
+	_ctx.finish_unit_action(_ctx.units[id])
 	return result
 
 
@@ -70,9 +68,7 @@ func visit_location(id: int) -> Dictionary:
 			result["reward"] = {"kind": "empty"}
 	if result["claimed"]:
 		_ctx.events["location:" + location["id"]] = true
-	actor["action"] = Enums.ActionState.ACTED
-	_ctx.pending_move.clear()
-	_ctx.check_outcome()
+	_ctx.finish_unit_action(actor)
 	return result
 
 
@@ -154,9 +150,7 @@ func open_chest(id: int) -> Dictionary:
 					"sequence": event.get("sequence", ""),
 				}
 			break
-	actor["action"] = Enums.ActionState.ACTED
-	_ctx.pending_move.clear()
-	_ctx.check_outcome()
+	_ctx.finish_unit_action(actor)
 	return result
 
 
@@ -220,9 +214,7 @@ func use_item(id: int, instance_id: String) -> Dictionary:
 		if result["ok"] and result.get("effect", "") == "gold":
 			_ctx.gold = int(result["goldAfter"])
 	if result["ok"]:
-		actor["action"] = Enums.ActionState.ACTED
-		_ctx.pending_move.clear()
-		_ctx.check_outcome()
+		_ctx.finish_unit_action(actor)
 	return result
 
 
