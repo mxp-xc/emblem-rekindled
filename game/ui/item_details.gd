@@ -2,7 +2,7 @@
 # 统一消费 UiAssets 与 PixelTokens，升级清晰像素底板、多页圆点进度指示与 >= 44px 大热区翻页按钮。
 extends Control
 
-const MIN_CYCLE_TOUCH_PX: float = 44.0
+const MIN_CYCLE_TOUCH_PX: float = 48.0
 const PixelTheme = preload("res://ui/pixel_theme.gd")
 const PixelTokens = preload("res://ui/pixel_tokens.gd")
 const UiAssets = preload("res://ui/ui_assets.gd")
@@ -72,8 +72,13 @@ func setup(content: Dictionary, shared_assets: RefCounted = null) -> void:
 	resized.connect(_layout)
 
 
-# 展示指定持有物品的五维数值或说明文本（支持衍生战斗属性与默认耐久显示契约）。
-func present(held: Dictionary, derived: Dictionary = {}, description_first: bool = false) -> void:
+# 展示指定持有物品的五维数值或说明文本（支持衍生战斗属性、试装差值对比与默认耐久显示契约）。
+func present(
+	held: Dictionary,
+	derived: Dictionary = {},
+	description_first: bool = false,
+	baseline: Dictionary = {}
+) -> void:
 	_held = held
 	_derived = derived
 	_description_page = 0
@@ -93,14 +98,34 @@ func present(held: Dictionary, derived: Dictionary = {}, description_first: bool
 		and (description_first or (derived.is_empty() and _durability_description))
 	)
 	var values: Array[String]
+	var colors: Array[Color] = [
+		PixelTokens.TEXT_PRIMARY,
+		PixelTokens.TEXT_PRIMARY,
+		PixelTokens.TEXT_PRIMARY,
+		PixelTokens.TEXT_PRIMARY,
+		PixelTokens.TEXT_SECONDARY,
+	]
 	if not derived.is_empty():
-		values = [
-			"攻击 " + str(derived["attack"]),
-			"必杀 " + str(derived["critical"]),
-			"命中 " + str(derived["hit"]),
-			"回避 " + str(derived["avoid"]),
-			"射程 " + str(derived["range"]),
+		var keys: Array[Array] = [
+			["攻击", "attack"], ["必杀", "critical"], ["命中", "hit"], ["回避", "avoid"]
 		]
+		values = []
+		for i: int in range(keys.size()):
+			var k: String = str(keys[i][1])
+			var raw_val: String = str(derived[k])
+			if not raw_val.is_valid_int():
+				values.append("%s %s" % [str(keys[i][0]), raw_val])
+				continue
+			var val: int = int(raw_val)
+			var base_str: String = str(baseline.get(k, ""))
+			if baseline.has(k) and base_str.is_valid_int():
+				var delta: int = val - int(base_str)
+				if delta != 0:
+					values.append("%s %d(%+d)" % [str(keys[i][0]), val, delta])
+					colors[i] = PixelTokens.TEXT_POSITIVE if delta > 0 else PixelTokens.TEXT_DANGER
+					continue
+			values.append("%s %d" % [str(keys[i][0]), val])
+		values.append("射程 " + str(derived["range"]))
 	else:
 		var reach: String = (
 			str(int(definition["minRange"]))
@@ -117,6 +142,7 @@ func present(held: Dictionary, derived: Dictionary = {}, description_first: bool
 	for index: int in range(values.size()):
 		var stat_label: Label = _stats.get_child(index) as Label
 		stat_label.text = values[index]
+		stat_label.add_theme_color_override("font_color", colors[index])
 	_description.set_meta("source_description", description)
 	_render_mode()
 	show()
@@ -200,7 +226,7 @@ func _layout() -> void:
 				or _description_pages.size() > 1
 			)
 		)
-	var stat_font_sz: int = maxi(8, roundi(11.0 * factor))
+	var stat_font_sz: int = maxi(14, roundi(11.5 * factor))
 	for child: Node in _stats.get_children():
 		if child is Label:
 			child.add_theme_font_size_override("font_size", stat_font_sz)
@@ -226,12 +252,8 @@ func _draw() -> void:
 	if size.x <= 0.0 or size.y <= 0.0:
 		return
 	var factor: float = maxf(1.0, floorf(size.y / 45.0))
-	draw_rect(Rect2(Vector2.ZERO, size), PixelTokens.BG_SURFACE)
-	if _background != null:
-		draw_texture_rect(_background, Rect2(Vector2.ZERO, size), false)
-	draw_rect(Rect2(0.0, 0.0, size.x, factor), PixelTokens.BORDER_OUTER)
-	draw_rect(Rect2(0.0, factor, size.x, factor), PixelTokens.BORDER_METAL)
-	draw_rect(Rect2(0.0, size.y - factor, size.x, factor), PixelTokens.BORDER_OUTER)
+	draw_rect(Rect2(Vector2.ZERO, size), PixelTokens.BG_HEADER)
+	draw_rect(Rect2(0.0, 0.0, size.x, 1.0), PixelTokens.BORDER_METAL)
 	var paging: Vector2i = _page_counts()
 	if paging.y <= 1:
 		return

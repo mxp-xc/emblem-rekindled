@@ -26,35 +26,30 @@ class Config:
 	var exchange_screen: ExchangeScreen
 	var target_selection: TargetSelection
 	var map_presenter: MapPresentationDirector
-	# () -> bool：宿主是否处于忙碌锁态
+	# 宿主窄回调（忙碌态、悬停拦截、行动演出、胜负收尾、遮挡/返回/排布、头像与状态刷新）
 	var is_busy: Callable
-	# (bool) -> void：设置宿主忙碌锁态
 	var set_busy: Callable
-	# () -> bool：当前是否存在模态遮挡或忙碌导致应忽略棋盘悬停
 	var is_hover_blocked: Callable
-	# async (Array[Dictionary]) -> void：交由 BattleDirector 演出玩家行动（须 await）
 	var present_player_action: Callable
-	# async () -> void：交由 BattleDirector 收尾胜负或下一阶段（须 await）
 	var finish_outcome: Callable
-	# () -> void：刷新底层地图遮挡状态
 	var sync_map_occlusion: Callable
-	# () -> void：触发统一返回导航
 	var handle_back: Callable
-	# () -> void：刷新全局安全区与浮层排布
 	var layout_all: Callable
-	# (Dictionary) -> Texture2D：解析单位头像或精灵图标
 	var resolve_unit_portrait: Callable
+	var on_status_changed: Callable
 
 
 var selected_unit: int = -1
 var choosing_destination: bool = false
 var trade_partner: int = -1
+var danger_zone_enabled: bool = false
 
 var _cfg: Config
 var _content: Dictionary = {}
 var _battle: BattleSession
 var _target_item: String = ""
 var _target_mode: String = ""
+var _pre_forecast_weapon: String = ""
 
 
 # 绑定强类型战场交互装配配置。
@@ -75,6 +70,49 @@ func reset_selection() -> void:
 	trade_partner = -1
 	_target_item = ""
 	_target_mode = ""
+	_pre_forecast_weapon = ""
+	if _cfg != null and _cfg.map != null:
+		_cfg.map.preview_route([])
+		_cfg.map.set_danger_zone(null, {})
+
+
+# 切换全局敌方危险区显示并同步更新棋盘与顶栏状态。
+func toggle_danger_zone() -> void:
+	danger_zone_enabled = not danger_zone_enabled
+	refresh_danger_zone()
+
+
+# 按当前战局单位站位与开关态刷新棋盘敌方危险区。
+func refresh_danger_zone(notify: bool = true) -> void:
+	if _cfg == null or _cfg.map == null or _battle == null:
+		return
+	_cfg.map.set_danger_zone(_battle.combat.danger_zone() if danger_zone_enabled else {})
+	if notify:
+		_notify_status_changed()
+
+
+# 循环聚焦并选中下一个尚未行动的我方存活单位（供 Tab 快捷键与顶栏状态胶囊调用）。
+func cycle_ready_unit() -> bool:
+	if (
+		bool(_cfg.is_busy.call()) or _battle == null or _has_active_modal()
+		or _cfg.unit_panel.visible
+		or "cancel_move" in _battle.actions_for(selected_unit)
+		or _battle.movement_committed(selected_unit)
+	):
+		return false
+	var ready_ids: Array = _battle.turns.readiness().get("readyIds", [])
+	if ready_ids.is_empty():
+		return false
+	var prev_pos: int = ready_ids.find(selected_unit)
+	var next_id: int = int(ready_ids[(prev_pos + 1) % ready_ids.size() if prev_pos >= 0 else 0])
+	var actor: Dictionary = _battle.unit(next_id)
+	if actor.is_empty():
+		return false
+	var cell := Vector2i(int(actor["x"]), int(actor["y"]))
+	_cfg.map.view.focus_cell(cell)
+	_select_cell_unit(cell, next_id)
+	_cfg.map.queue_redraw()
+	return true
 
 
 # 在可见存活单位中查找位于指定棋盘格的单位 ID；空格返回 -1。
@@ -85,11 +123,28 @@ func unit_at_cell(cell: Vector2i) -> int:
 	return -1
 
 
-# 鼠标悬停棋盘格时更新底部地形/单位 HUD（已有模态遮罩或忙碌时忽略）。
+# 鼠标悬停棋盘格时更新底部地形/单位 HUD，并在选人移动态实时预览折线路径与终点虚影。
 func on_hover_cell(cell: Vector2i) -> void:
 	if cell.x < 0 or bool(_cfg.is_hover_blocked.call()):
+		if _cfg != null and _cfg.map != null and not _cfg.map.route.is_empty() and choosing_destination:
+			_cfg.map.preview_route([])
 		return
 	_cfg.map_hud.present(cell, _battle.unit(unit_at_cell(cell)))
+	if choosing_destination and selected_unit >= 0:
+		var preview: Dictionary = _battle.preview_move(selected_unit, cell)
+		if preview["ok"] and preview["path"].size() > 1:
+			_cfg.map.preview_route(preview["path"], selected_unit)
+			return
+		var hov_id: int = unit_at_cell(cell)
+		if hov_id >= 0 and hov_id != selected_unit:
+			var stance: Dictionary = _battle.combat.best_attack_stance(selected_unit, hov_id)
+			if stance["ok"]:
+				var to_stance: Dictionary = _battle.preview_move(selected_unit, stance["cell"])
+				if to_stance["ok"] and to_stance["path"].size() > 1:
+					_cfg.map.preview_route(to_stance["path"], selected_unit)
+					return
+		if not _cfg.map.route.is_empty():
+			_cfg.map.preview_route([])
 
 
 # 处理棋盘单击：目标选择、弹窗外部关闭、移动落点确认或选中单位查看移动范围。
@@ -106,8 +161,6 @@ func on_cell_selected(cell: Vector2i) -> void:
 		_handle_target_cell_click(cell)
 		return
 	if _cfg.unit_panel.visible:
-		if _battle.movement_committed(selected_unit):
-			wait_selected()
 		_cfg.unit_panel.hide()
 		return
 	var clicked: int = unit_at_cell(cell)
@@ -122,22 +175,18 @@ func on_cell_selected(cell: Vector2i) -> void:
 		):
 			_select_cell_unit(cell, clicked)
 		return
-	if choosing_destination and clicked < 0:
-		await _commit_move(cell)
-		return
-	if "cancel_move" in _battle.actions_for(selected_unit):
-		return
-	_select_cell_unit(cell, clicked)
+	if choosing_destination:
+		if clicked < 0 and await _animate_move_and_menu(cell):
+			return
+		if clicked >= 0 and await _try_quick_attack(clicked):
+			return
+	if "cancel_move" not in _battle.actions_for(selected_unit):
+		_select_cell_unit(cell, clicked)
 
 
 # 处理棋盘双击：快速打开当前格单位的指令菜单。
 func on_cell_double_clicked(cell: Vector2i) -> void:
-	if (
-		bool(_cfg.is_busy.call())
-		or _cfg.target_selection.visible
-		or _cfg.item_actions.visible
-		or _cfg.exchange_screen.visible
-	):
+	if bool(_cfg.is_busy.call()) or _has_active_modal():
 		return
 	var clicked: int = unit_at_cell(cell)
 	if _battle.movement_committed(selected_unit) and clicked != selected_unit:
@@ -159,21 +208,20 @@ func on_cell_double_clicked(cell: Vector2i) -> void:
 # 键盘确认快捷键：打开当前已选中单位的指令菜单（与双击该单位效果一致）。
 func open_selected_unit_menu() -> void:
 	if (
-		bool(_cfg.is_busy.call())
-		or selected_unit < 0
-		or _cfg.unit_panel.visible
-		or _cfg.target_selection.visible
-		or _cfg.item_actions.visible
-		or _cfg.exchange_screen.visible
+		bool(_cfg.is_busy.call()) or selected_unit < 0
+		or _cfg.unit_panel.visible or _has_active_modal()
 	):
 		return
 	var actor: Dictionary = _battle.unit(selected_unit)
-	if actor.is_empty():
-		return
-	_cfg.map.selected = Vector2i(int(actor["x"]), int(actor["y"]))
-	refresh_selection()
-	_cfg.unit_panel.show()
-	_cfg.layout_all.call()
+	if not actor.is_empty():
+		_cfg.map.selected = Vector2i(int(actor["x"]), int(actor["y"]))
+		refresh_selection()
+		_cfg.unit_panel.show()
+		_cfg.layout_all.call()
+
+
+func _has_active_modal() -> bool:
+	return _cfg.target_selection.visible or _cfg.item_actions.visible or _cfg.exchange_screen.visible
 
 
 # 按当前选中单位刷新指令菜单可用项与地图 HUD。
@@ -193,7 +241,7 @@ func on_unit_intent(kind: String, _details: Dictionary) -> void:
 		return
 	match kind:
 		"attack", "heal":
-			_open_weapon_or_staff_selection(kind)
+			await _open_weapon_or_staff_selection(kind)
 		"information":
 			show_information()
 		"inventory":
@@ -262,14 +310,11 @@ func on_exchange_intent(kind: String, details: Dictionary) -> void:
 				)
 				_cfg.sync_map_occlusion.call()
 		"trade":
-			if (
-				_battle
-				. support
-				. trade_item(selected_unit, trade_partner, details["item"], details["exchange"])["ok"]
-			):
-				_cfg.exchange_screen.present(
-					_battle.unit(selected_unit), _battle.unit(trade_partner)
-				)
+			var traded: Dictionary = _battle.support.trade_item(
+				selected_unit, trade_partner, details["item"], details["exchange"]
+			)
+			if traded["ok"]:
+				_cfg.exchange_screen.present(_battle.unit(selected_unit), _battle.unit(trade_partner))
 		"closed":
 			_cfg.menu_button.disabled = false
 			_cfg.map.set_movement_field({})
@@ -313,11 +358,10 @@ func on_targeting_intent(kind: String, details: Dictionary) -> void:
 				_cfg.target_selection.hide()
 				await _cfg.present_player_action.call(repaired)
 			else:
-				_cfg.target_selection.show_repair_items(
-					_battle.staff.repair_options(
-						selected_unit, int(details["target"]), details["item"]
-					)
+				var repair_opts: Array = _battle.staff.repair_options(
+					selected_unit, int(details["target"]), details["item"]
 				)
+				_cfg.target_selection.show_repair_items(repair_opts)
 		"teleport_confirmed":
 			var transported: Dictionary = _battle.staff.teleport(
 				selected_unit, int(details["target"]), details["item"], details["cell"]
@@ -329,15 +373,26 @@ func on_targeting_intent(kind: String, details: Dictionary) -> void:
 				_cfg.target_selection.show_destination(details["cell"], false)
 				_cfg.map.action_hint = "无法传送到这里"
 		"attack_confirmed":
+			_pre_forecast_weapon = ""
 			_cfg.target_selection.hide()
-			await _cfg.present_player_action.call(
-				_battle.combat.attack(selected_unit, int(details["target"]))
-			)
+			_cfg.map_hud.show()
+			var atk: Dictionary = _battle.combat.attack(selected_unit, int(details["target"]))
+			await _cfg.present_player_action.call(atk)
+		"switch_forecast_weapon":
+			_switch_forecast_weapon(int(details["target"]), int(details.get("direction", 1)))
+		"quick_forecast_cancelled":
+			_restore_pre_forecast_weapon()
+			_cfg.menu_button.disabled = false
+			_cfg.menu_button.show()
+			_cfg.map_hud.show()
+			cancel_selection()
 		"map_attack_confirmed":
 			await _handle_map_attack_confirmed(details)
 		"closed":
+			_restore_pre_forecast_weapon()
 			_cfg.menu_button.disabled = false
 			_cfg.menu_button.show()
+			_cfg.map_hud.show()
 			_cfg.map.set_movement_field({})
 			var actor: Dictionary = _battle.unit(selected_unit)
 			_cfg.map.selected = Vector2i(int(actor["x"]), int(actor["y"]))
@@ -368,9 +423,12 @@ func wait_selected() -> void:
 		await _cfg.present_player_action.call(result)
 		return
 	choosing_destination = false
+	_cfg.map.preview_route([])
 	_cfg.map.set_movement_field({})
+	_cfg.map.set_danger_zone(null, {})
 	_cfg.map.set_units(_battle.snapshot()["units"])
 	_cfg.unit_panel.hide()
+	refresh_danger_zone()
 	if not _battle.outcome.is_empty():
 		await _cfg.finish_outcome.call()
 
@@ -382,7 +440,8 @@ func cancel_selection() -> void:
 	_cfg.unit_panel.hide()
 	_cfg.map.cancel_gesture()
 	if _battle.movement_committed(selected_unit):
-		wait_selected()
+		await wait_selected()
+		return
 	if "cancel_move" in _battle.actions_for(selected_unit):
 		var result: Dictionary = _battle.cancel_move()
 		if not result["ok"]:
@@ -395,7 +454,9 @@ func cancel_selection() -> void:
 		choosing_destination = false
 		selected_unit = -1
 		_cfg.map.selected = Vector2i(-1, -1)
+		_cfg.map.preview_route([])
 		_cfg.map.set_movement_field({})
+		_cfg.map.set_danger_zone(null, {})
 		_cfg.map.queue_redraw()
 		refresh_selection()
 
@@ -403,18 +464,15 @@ func cancel_selection() -> void:
 # 从单位指令菜单按返回键退回（若已暂存移动则触发悔步或结算）。
 func back_from_unit_menu() -> void:
 	_cfg.unit_panel.hide()
-	if (
-		"cancel_move" in _battle.actions_for(selected_unit)
-		or _battle.movement_committed(selected_unit)
-	):
+	if "cancel_move" in _battle.actions_for(selected_unit):
 		cancel_selection()
 
 
 func _handle_target_cell_click(cell: Vector2i) -> void:
 	if _cfg.target_selection.page == "destination":
-		var was_selected: bool = _cfg.map.selected == cell
+		var same: bool = _cfg.map.selected == cell
 		_select_teleport_destination(cell)
-		if was_selected:
+		if same:
 			_cfg.target_selection.confirm_current()
 	elif _cfg.target_selection.page == "items":
 		_cfg.target_selection.go_back()
@@ -422,23 +480,31 @@ func _handle_target_cell_click(cell: Vector2i) -> void:
 		_cfg.target_selection.select_target(unit_at_cell(cell))
 
 
-func _commit_move(cell: Vector2i) -> void:
+func _animate_move_and_menu(cell: Vector2i) -> bool:
+	if not await _animate_move(cell):
+		return false
+	refresh_selection()
+	_cfg.unit_panel.show()
+	_cfg.layout_all.call()
+	return true
+
+
+func _animate_move(cell: Vector2i) -> bool:
 	var moved: Dictionary = _battle.move_unit(selected_unit, cell)
 	if not moved["ok"]:
-		return
+		return false
 	_cfg.map.selected = cell
 	_cfg.set_busy.call(true)
 	choosing_destination = false
 	_cfg.map.selection_enabled = false
 	_cfg.map.cancel_gesture()
 	_cfg.map.set_movement_field({})
+	_cfg.map.set_danger_zone(null, {})
 	_cfg.map.set_units(_battle.snapshot()["units"])
 	await _cfg.map.play_move(selected_unit, moved["path"])
 	_cfg.set_busy.call(false)
 	_cfg.map.selection_enabled = true
-	refresh_selection()
-	_cfg.unit_panel.show()
-	_cfg.layout_all.call()
+	return true
 
 
 func _select_cell_unit(cell: Vector2i, clicked: int) -> void:
@@ -448,12 +514,20 @@ func _select_cell_unit(cell: Vector2i, clicked: int) -> void:
 	_cfg.unit_panel.hide()
 	choosing_destination = false
 	_cfg.map.set_movement_field({})
-	if clicked >= 0:
-		var faction: int = int(_battle.unit(clicked)["faction"])
-		_cfg.map.set_movement_field(
-			_battle.movement_field(clicked), "enemy" if faction == Enums.Faction.ENEMY else "move"
-		)
-		_begin_move()
+	_cfg.map.set_danger_zone(null, {})
+	if clicked < 0:
+		return
+	var is_enemy: bool = int(_battle.unit(clicked)["faction"]) == Enums.Faction.ENEMY
+	var field: Dictionary = (
+		_battle.combat.danger_zone([clicked]) if is_enemy else _battle.movement_field(clicked)
+	)
+	_cfg.map.set_movement_field(field, "enemy" if is_enemy else "move")
+	_begin_move()
+
+
+func _notify_status_changed() -> void:
+	if _cfg != null and _cfg.on_status_changed.is_valid():
+		_cfg.on_status_changed.call()
 
 
 func _begin_move() -> void:
@@ -462,8 +536,77 @@ func _begin_move() -> void:
 	choosing_destination = true
 	var actor: Dictionary = _battle.unit(selected_unit)
 	_cfg.map_hud.present(Vector2i(int(actor["x"]), int(actor["y"])), actor)
-	_cfg.map.set_movement_field(_battle.movement_field(selected_unit))
+	var move_field: Dictionary = _battle.movement_field(selected_unit)
+	var outline: Dictionary = _battle.combat.attack_reach_cells(selected_unit, move_field)
+	_cfg.map.set_movement_field(move_field, "move", outline)
+	_cfg.map.set_danger_zone(null, _battle.combat.matchup_pins(selected_unit, move_field))
 	_cfg.unit_panel.hide()
+
+
+func _try_quick_attack(target_id: int) -> bool:
+	var stance: Dictionary = _battle.combat.best_attack_stance(selected_unit, target_id)
+	if not stance["ok"]:
+		return false
+	var actor: Dictionary = _battle.unit(selected_unit)
+	_pre_forecast_weapon = str(actor.get("equippedInstanceId", ""))
+	var dest: Vector2i = stance["cell"]
+	if dest != Vector2i(int(actor["x"]), int(actor["y"])):
+		if not await _animate_move(dest):
+			_pre_forecast_weapon = ""
+			return false
+	else:
+		choosing_destination = false
+		_cfg.map.preview_route([])
+		_cfg.map.set_movement_field({})
+		_cfg.map.set_danger_zone(null, {})
+	_battle.support.equip_unit(selected_unit, str(stance["itemId"]))
+	var preview: Dictionary = _battle.combat.preview(selected_unit, target_id)
+	if not preview["ok"]:
+		_restore_pre_forecast_weapon()
+		refresh_selection()
+		_cfg.unit_panel.show()
+		return true
+	var target: Dictionary = _battle.unit(target_id)
+	_cfg.map.selected = Vector2i(int(target["x"]), int(target["y"]))
+	_cfg.menu_button.disabled = true
+	_cfg.menu_button.hide()
+	_cfg.map_hud.hide()
+	_cfg.map.action_hint = ""
+	var multi: bool = _combat_weapons_for_target(target_id).size() > 1
+	_cfg.target_selection.present_quick_forecast(target, preview, multi)
+	_cfg.layout_all.call()
+	return true
+
+
+func _combat_weapons_for_target(target_id: int) -> Array[String]:
+	var result: Array[String] = []
+	for entry: Dictionary in _battle.combat.weapons(selected_unit):
+		var item_id: String = str(entry["item"]["id"])
+		var opts: Dictionary = _battle.combat.options(selected_unit, item_id)
+		if bool(entry.get("available", true)) and opts.get("actionMode") == "combat":
+			if target_id in _battle.combat.targets(selected_unit, item_id):
+				result.append(item_id)
+	return result
+
+
+func _switch_forecast_weapon(target_id: int, direction: int) -> void:
+	var weapons: Array[String] = _combat_weapons_for_target(target_id)
+	if weapons.size() <= 1:
+		return
+	var cur: String = str(_battle.unit(selected_unit).get("equippedInstanceId", ""))
+	if _pre_forecast_weapon.is_empty():
+		_pre_forecast_weapon = cur
+	var next_id: String = weapons[posmod(maxi(0, weapons.find(cur)) + direction, weapons.size())]
+	if _battle.support.equip_unit(selected_unit, next_id)["ok"]:
+		var preview: Dictionary = _battle.combat.preview(selected_unit, target_id)
+		if preview["ok"]:
+			_cfg.target_selection.show_forecast(preview, true, _cfg.target_selection.quick_forecast)
+
+
+func _restore_pre_forecast_weapon() -> void:
+	if not _pre_forecast_weapon.is_empty() and selected_unit >= 0:
+		_battle.support.equip_unit(selected_unit, _pre_forecast_weapon)
+	_pre_forecast_weapon = ""
 
 
 func _open_weapon_or_staff_selection(kind: String) -> void:
@@ -471,19 +614,20 @@ func _open_weapon_or_staff_selection(kind: String) -> void:
 	var actor: Dictionary = _battle.unit(selected_unit)
 	if kind == "heal":
 		for held: Dictionary in actor["inventory"]:
-			if (
-				not _battle.staff.targets(selected_unit, held["id"]).is_empty()
-				or _battle.staff.can_summon(selected_unit, held["id"])
-			):
+			var hid: String = str(held["id"])
+			var has_t: bool = not _battle.staff.targets(selected_unit, hid).is_empty()
+			if has_t or _battle.staff.can_summon(selected_unit, hid):
 				choices.append({"item": held})
 	_cfg.unit_panel.hide()
 	_cfg.menu_button.disabled = true
 	_cfg.menu_button.hide()
 	_cfg.map.set_movement_field({})
-	var screen: Vector2 = _cfg.map.view.screen_at(
-		Vector2(float(actor["x"]) + 0.5, float(actor["y"]) + 0.5)
-	)
-	_cfg.target_selection.present(choices, kind, screen.x >= _cfg.host.size.x / 2.0)
+	_cfg.map.set_danger_zone(null, {})
+	var pt := Vector2(float(actor["x"]) + 0.5, float(actor["y"]) + 0.5)
+	var on_right: bool = _cfg.map.view.screen_at(pt).x >= _cfg.host.size.x * 0.5
+	_cfg.target_selection.present(choices, kind, on_right)
+	if kind == "attack" and choices.size() == 1 and bool(choices[0].get("available", true)):
+		await _handle_target_item_selected({"item": choices[0]["item"]["id"], "action": "attack"})
 
 
 func _item_information() -> Dictionary:
@@ -541,6 +685,9 @@ func _handle_target_item_selected(details: Dictionary) -> void:
 	var targets: Array = _units_by_ids(ids)
 	_cfg.map.set_action_field(field, targets, details["action"])
 	_cfg.target_selection.show_targets(targets)
+	if details["action"] == "attack" and _target_mode == "combat" and targets.size() == 1:
+		var t_id: int = int(targets[0]["id"])
+		await _handle_target_selected({"target": t_id, "action": "attack", "item": _target_item})
 
 
 func _handle_target_highlight(details: Dictionary) -> void:
@@ -549,12 +696,15 @@ func _handle_target_highlight(details: Dictionary) -> void:
 		return
 	_cfg.map.selected = Vector2i(int(target["x"]), int(target["y"]))
 	_cfg.map.view.focus_cell(_cfg.map.selected)
+	_cfg.map_hud.show()
+	_cfg.map_hud.present(_cfg.map.selected, target)
 	if details["action"] == "heal":
-		_cfg.map_hud.present(_cfg.map.selected, target)
-	elif _target_mode == "map_attack":
+		return
+	if _target_mode == "map_attack":
 		var options: Dictionary = _battle.combat.options(selected_unit, _target_item)
-		var primary_targets: Array = _units_by_ids(options.get("primaryTargets", []))
-		_cfg.map.set_action_field(options.get("rangeCells", {}), primary_targets, "attack")
+		_cfg.map.set_action_field(
+			options.get("rangeCells", {}), _units_by_ids(options.get("primaryTargets", [])), "attack"
+		)
 		_cfg.map.action_hint = "选择施法目标"
 		var area: Dictionary = _battle.combat.map_preview(
 			selected_unit, _target_item, int(details["target"])
@@ -591,17 +741,16 @@ func _handle_target_selected(details: Dictionary) -> void:
 		return
 	var preview: Dictionary = _battle.combat.preview(selected_unit, target_id)
 	if preview["ok"]:
-		_cfg.target_selection.show_forecast(preview)
+		_cfg.map_hud.hide()
+		_cfg.map.action_hint = ""
+		var can_sw: bool = _combat_weapons_for_target(target_id).size() > 1
+		_cfg.target_selection.show_forecast(preview, can_sw, false)
 
 
 func _handle_map_attack_confirmed(details: Dictionary) -> void:
 	var target_id: int = int(details["target"])
 	var preview: Dictionary = _battle.combat.map_preview(selected_unit, _target_item, target_id)
-	if not preview["ok"]:
-		return
-	var loaded: Dictionary = _cfg.map_presenter.preload_map_effect(preview)
-	if not loaded["ok"]:
-		push_error(loaded["error"])
+	if not preview["ok"] or not _preload_map_effect_checked(preview):
 		return
 	var cast: Dictionary = _battle.combat.cast_map(selected_unit, _target_item, target_id)
 	if not cast["ok"]:
@@ -613,31 +762,28 @@ func _handle_map_attack_confirmed(details: Dictionary) -> void:
 
 
 func _show_map_forecast(preview: Dictionary) -> void:
-	if not preview["ok"]:
+	if not preview["ok"] or not _preload_map_effect_checked(preview):
 		return
-	var loaded: Dictionary = _cfg.map_presenter.preload_map_effect(preview)
-	if not loaded["ok"]:
-		push_error(loaded["error"])
-		return
-	var affected: Array = _units_by_ids(preview["targetIds"])
-	_cfg.map.set_action_field(preview["rangeCells"], affected, "attack")
+	_cfg.map.set_action_field(preview["rangeCells"], _units_by_ids(preview["targetIds"]), "attack")
 	_cfg.map.set_affected_cells(preview["affectedCells"])
 	_cfg.map.action_hint = "确认施放范围"
 	_cfg.target_selection.show_map_forecast(preview)
 
 
+func _preload_map_effect_checked(preview: Dictionary) -> bool:
+	var loaded: Dictionary = _cfg.map_presenter.preload_map_effect(preview)
+	if not loaded["ok"]:
+		push_error(str(loaded["error"]))
+	return bool(loaded["ok"])
+
+
 func _select_teleport_destination(cell: Vector2i) -> void:
-	var dimensions: Dictionary = _content["map"]
+	var dim: Dictionary = _content["map"]
 	var clamped := Vector2i(
-		clampi(cell.x, 0, int(dimensions["width"]) - 1),
-		clampi(cell.y, 0, int(dimensions["height"]) - 1)
+		clampi(cell.x, 0, int(dim["width"]) - 1), clampi(cell.y, 0, int(dim["height"]) - 1)
 	)
-	var valid: bool = (
-		_battle
-		. staff
-		. teleport_field(selected_unit, _cfg.target_selection.target_id, _target_item)
-		. has(clamped)
-	)
+	var tid: int = _cfg.target_selection.target_id
+	var valid: bool = _battle.staff.teleport_field(selected_unit, tid, _target_item).has(clamped)
 	_cfg.map.selected = clamped
 	_cfg.map.view.focus_cell(clamped)
 	_cfg.map.action_hint = "确认传送落点" if valid else "无法传送到这里"

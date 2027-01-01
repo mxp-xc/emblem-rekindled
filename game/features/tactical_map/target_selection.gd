@@ -28,6 +28,7 @@ const UNAVAILABLE_TEXTS: Dictionary = {
 var page: String = "items"
 var action_kind: String = "attack"
 var target_id: int = -1
+var quick_forecast: bool = false
 
 var _content: Dictionary = {}
 var _assets: RefCounted = null
@@ -52,6 +53,7 @@ var _back: Button = null
 var _item_index: int = 0
 var _left_side: bool = true
 var _confirmed: bool = false
+var _can_switch_weapon: bool = false
 var _px_scale: int = 3
 
 
@@ -96,13 +98,16 @@ func setup(content: Dictionary, shared_assets: RefCounted = null) -> void:
 	_surface.bind_assets(_assets)
 	_surface.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_panel.add_child(_surface)
+	var panel_margin := MarginContainer.new()
+	panel_margin.name = "PanelMargin"
+	_panel.add_child(panel_margin)
 	_rows = VBoxContainer.new()
-	_rows.add_theme_constant_override("separation", PixelTokens.SPACE_XS)
-	_panel.add_child(_rows)
+	_rows.add_theme_constant_override("separation", PixelTokens.SPACE_SM)
+	panel_margin.add_child(_rows)
 	_repair_rows = VBoxContainer.new()
-	_repair_rows.add_theme_constant_override("separation", PixelTokens.SPACE_XS)
+	_repair_rows.add_theme_constant_override("separation", PixelTokens.SPACE_SM)
 	_repair_rows.hide()
-	_panel.add_child(_repair_rows)
+	panel_margin.add_child(_repair_rows)
 	_footer = ItemDetails.new()
 	_footer.name = "ItemDetails"
 	add_child(_footer)
@@ -131,6 +136,7 @@ func setup(content: Dictionary, shared_assets: RefCounted = null) -> void:
 	_softkeys.primary_button.focus_mode = Control.FOCUS_NONE
 	_softkeys.back_button.focus_mode = Control.FOCUS_NONE
 	_softkeys.primary_pressed.connect(confirm_current)
+	_softkeys.secondary_pressed.connect(_on_switch_weapon_pressed)
 	_softkeys.back_pressed.connect(go_back)
 	add_child(_softkeys)
 	_confirm = _softkeys.primary_button
@@ -187,6 +193,7 @@ func show_targets(targets: Array) -> void:
 	_unavailable_card.hide()
 	_confirmed = false
 	_softkeys.configure_primary("确认", true, true)
+	_softkeys.configure_secondary("", false, false)
 	_softkeys.configure_back("返回", true, true)
 	if not _targets.is_empty():
 		_highlight(int(_targets[0]["id"]))
@@ -259,20 +266,36 @@ func select_target(id: int) -> void:
 			return
 
 
-# 打开常规单挑攻击战前预测 HUD，接管全屏输入直至确认或返回。
-func show_forecast(preview: Dictionary) -> void:
+# 打开常规单挑攻击战前预测 HUD，接管全屏输入直至确认或返回（支持原地切换武器与一步直达返回）。
+func show_forecast(
+	preview: Dictionary, can_switch_weapon: bool = false, quick_mode: bool = false
+) -> void:
 	page = "forecast"
 	_confirmed = false
+	_can_switch_weapon = can_switch_weapon
+	quick_forecast = quick_mode
 	_map_forecast.hide()
 	_panel.hide()
 	_footer.hide()
 	_unavailable_card.hide()
 	_hud.present(preview, false)
 	_hud.show()
-	_softkeys.configure_primary("开战", true, true)
+	_softkeys.configure_primary("确认开战", true, true)
+	_softkeys.configure_secondary("换武器", can_switch_weapon, can_switch_weapon)
 	_softkeys.configure_back("返回", true, true)
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	show()
 	_layout()
+
+
+# 一步直达战前预报入口：直接设定目标并展示单挑预报。
+func present_quick_forecast(
+	target: Dictionary, preview: Dictionary, can_switch_weapon: bool
+) -> void:
+	action_kind = "attack"
+	target_id = int(target["id"])
+	_targets = [target]
+	show_forecast(preview, can_switch_weapon, true)
 
 
 # 打开地图范围魔法战前预报面板，接管全屏指针输入避免空白区误点底层棋盘。
@@ -339,12 +362,26 @@ func go_back() -> void:
 				_softkeys.configure_primary("确认", true, true)
 				_highlight(target_id)
 		"forecast":
-			page = "targets"
 			_hud.hide()
+			_softkeys.configure_secondary("", false, false)
 			mouse_filter = Control.MOUSE_FILTER_IGNORE
+			if quick_forecast:
+				quick_forecast = false
+				hide()
+				intent.emit("quick_forecast_cancelled", {})
+				return
+			if _targets.size() <= 1 and _items.size() <= 1:
+				hide()
+				intent.emit("closed", {})
+				return
+			page = "targets"
 			_softkeys.configure_primary("确认", true, true)
 			_highlight(target_id)
 		"targets":
+			if _items.size() <= 1:
+				hide()
+				intent.emit("closed", {})
+				return
 			intent.emit("target_cancelled", {})
 			_show_items()
 			NavigableView.focus_index(_rows.get_children(), _item_index)
@@ -378,10 +415,21 @@ func handle_key(event: InputEventKey) -> bool:
 		}
 		intent.emit("destination_highlight", {"cell": _destination + dirs[event.keycode]})
 		return true
+	if page == "forecast" and _can_switch_weapon and event.keycode in [KEY_LEFT, KEY_RIGHT]:
+		intent.emit(
+			"switch_forecast_weapon",
+			{"target": target_id, "direction": -1 if event.keycode == KEY_LEFT else 1}
+		)
+		return true
 	if event.keycode in [KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT]:
 		handle_wheel(-1 if event.keycode in [KEY_UP, KEY_LEFT] else 1)
 		return true
 	return false
+
+
+func _on_switch_weapon_pressed() -> void:
+	if page == "forecast" and _can_switch_weapon:
+		intent.emit("switch_forecast_weapon", {"target": target_id, "direction": 1})
 
 
 # 处理滚轮在武器/修理列表、地图目标或范围魔法预报滚动区之间的步进。
@@ -504,6 +552,8 @@ func _layout() -> void:
 	var bar_h: float = maxf(PixelTokens.SOFTKEY_BAR_MIN_HEIGHT, float(18 * _px_scale))
 	_softkeys.position = Vector2(area.position.x, area.end.y - bar_h)
 	_softkeys.size = Vector2(area.size.x, bar_h)
+	_hud.bottom_inset = bar_h
+	_hud.queue_redraw()
 	_map_forecast.position = area.position
 	_map_forecast.size = Vector2(
 		area.size.x, maxf(80.0, _softkeys.position.y - area.position.y - 4.0)
@@ -527,14 +577,14 @@ func _layout() -> void:
 	var warn_y: float = (_footer.position.y if _footer.visible else _softkeys.position.y) - 4.0
 	_unavailable_card.position = Vector2(area.position.x + float(6 * _px_scale), warn_y - warn_h)
 	_unavailable_card.size = Vector2(maxf(64.0, area.size.x - float(12 * _px_scale)), warn_h)
-	var margin: int = (PixelSurface.BORDER_LAYERS + 1) * _px_scale
-	var panel_box := StyleBoxFlat.new()
-	panel_box.bg_color = Color.TRANSPARENT
-	panel_box.content_margin_left = margin
-	panel_box.content_margin_right = margin
-	panel_box.content_margin_top = margin
-	panel_box.content_margin_bottom = margin
-	_panel.add_theme_stylebox_override("panel", panel_box)
+	var margin: int = maxi(12, 5 * _px_scale)
+	_panel.add_theme_stylebox_override("panel", PixelTheme.empty_box(0.0, 0.0))
+	var pm: MarginContainer = _panel.get_node_or_null("PanelMargin") as MarginContainer
+	if pm != null:
+		pm.add_theme_constant_override("margin_left", margin)
+		pm.add_theme_constant_override("margin_right", margin)
+		pm.add_theme_constant_override("margin_top", margin)
+		pm.add_theme_constant_override("margin_bottom", margin)
 	var active_box: VBoxContainer = _repair_rows if _repair_rows.visible else _rows
 	var top_y: float = area.position.y + (10.0 * factor if action_kind == "heal" else 4.0)
 	var bot_y: float = _unavailable_card.position.y - 4.0 if _unavailable_card.visible else warn_y

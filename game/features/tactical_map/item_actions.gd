@@ -72,10 +72,13 @@ func setup(content: Dictionary, shared_assets: RefCounted = null) -> void:
 	_surface.bind_assets(_assets)
 	_surface.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_panel.add_child(_surface)
+	var panel_margin := MarginContainer.new()
+	panel_margin.name = "PanelMargin"
+	_panel.add_child(panel_margin)
 	_rows = VBoxContainer.new()
 	_rows.name = "Rows"
-	_rows.add_theme_constant_override("separation", PixelTokens.SPACE_XS)
-	_panel.add_child(_rows)
+	_rows.add_theme_constant_override("separation", PixelTokens.SPACE_SM)
+	panel_margin.add_child(_rows)
 	_details = Details.new()
 	_details.name = "ItemDetails"
 	add_child(_details)
@@ -266,8 +269,7 @@ func _render() -> void:
 			"取消",
 			operation == "discard"
 		)
-		# 动机：保持与键盘回车直达确认一致的焦点约定，同时对丢弃操作应用 danger 红色警示表面。
-		if _confirm_modal.confirm_button.is_inside_tree():
+		if operation != "discard" and _confirm_modal.confirm_button.is_inside_tree():
 			_confirm_modal.confirm_button.grab_focus()
 	_layout()
 
@@ -303,6 +305,9 @@ func _ask(held: Dictionary) -> void:
 		return
 	_selected = held
 	_click_selected = str(held["id"])
+	if operation == "equip":
+		intent.emit("equip", {"item": _selected["id"]})
+		return
 	page = "confirm"
 	_render()
 
@@ -339,14 +344,14 @@ func _layout() -> void:
 	var factor: float = maxf(1.0, area.size.x / PixelTokens.NATIVE_WIDTH)
 	_surface.set_px_scale(_px_scale)
 	_softkeys.set_px_scale(_px_scale)
-	var margin: int = (PixelSurface.BORDER_LAYERS + 1) * _px_scale
-	var frame_box := StyleBoxFlat.new()
-	frame_box.bg_color = Color.TRANSPARENT
-	frame_box.content_margin_left = margin
-	frame_box.content_margin_right = margin
-	frame_box.content_margin_top = margin
-	frame_box.content_margin_bottom = margin
-	_panel.add_theme_stylebox_override("panel", frame_box)
+	var margin: int = maxi(12, 5 * _px_scale)
+	_panel.add_theme_stylebox_override("panel", PixelTheme.empty_box(0.0, 0.0))
+	var pm: MarginContainer = _panel.get_node_or_null("PanelMargin") as MarginContainer
+	if pm != null:
+		pm.add_theme_constant_override("margin_left", margin)
+		pm.add_theme_constant_override("margin_right", margin)
+		pm.add_theme_constant_override("margin_top", margin)
+		pm.add_theme_constant_override("margin_bottom", margin)
 	var bar_h: float = maxf(PixelTokens.SOFTKEY_BAR_MIN_HEIGHT, float(18 * _px_scale))
 	_softkeys.position = Vector2(area.position.x, area.end.y - bar_h)
 	_softkeys.size = Vector2(area.size.x, bar_h)

@@ -36,6 +36,8 @@ var _commander: Control
 var _configuration: Dictionary = {}
 var _music: Button
 var _volume: HSlider
+var _battle_anim: Button
+var _turn_pace: Button
 var _speed: Button
 var _map_controls: VBoxContainer
 var _zoom: HSlider
@@ -81,10 +83,13 @@ func setup(data: Dictionary, settings: Dictionary, shared_assets: RefCounted = n
 	_surface.set_show_shadow(true)
 	_surface.bind_assets(_assets)
 	panel.add_child(_surface)
+	var panel_margin := MarginContainer.new()
+	panel_margin.name = "PanelMargin"
+	panel.add_child(panel_margin)
 	_scroll = ScrollContainer.new()
 	_scroll.follow_focus = true
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	panel.add_child(_scroll)
+	panel_margin.add_child(_scroll)
 	_column = VBoxContainer.new()
 	_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_column.add_theme_constant_override("separation", 6)
@@ -107,11 +112,14 @@ func setup(data: Dictionary, settings: Dictionary, shared_assets: RefCounted = n
 	_notice_surface.set_show_shadow(true)
 	_notice_surface.bind_assets(_assets)
 	_notice_panel.add_child(_notice_surface)
+	var notice_margin := MarginContainer.new()
+	notice_margin.name = "NoticeMargin"
+	_notice_panel.add_child(notice_margin)
 	_notice = _label("", false)
 	_notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_notice.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_notice.add_theme_color_override("font_color", PixelTokens.TEXT_GOLD)
-	_notice_panel.add_child(_notice)
+	notice_margin.add_child(_notice)
 	_notice_panel.hide()
 	panel.minimum_size_changed.connect(_layout)
 	resized.connect(_layout)
@@ -122,6 +130,9 @@ func setup(data: Dictionary, settings: Dictionary, shared_assets: RefCounted = n
 	_commander.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
 	_commander.confirmed.connect(
 		func(configuration: Dictionary) -> void: intent.emit("commander_commit", configuration)
+	)
+	_commander.draft_changed.connect(
+		func(configuration: Dictionary) -> void: intent.emit("commander_preview", configuration)
 	)
 	_apply_scale_styles()
 	show_page("main")
@@ -180,6 +191,7 @@ func show_page(value: String) -> void:
 			_commander.present(_configuration)
 		else:
 			_commander.hide()
+	color = PixelTokens.TRANSPARENT if page == "commander" else PixelTokens.BG_SCRIM
 	panel.visible = page != "commander"
 	for key: String in _pages:
 		_pages[key].visible = key == value
@@ -243,27 +255,36 @@ func handle_wheel(direction: int) -> void:
 
 # 同步音乐开关按钮文案（开 / 点按播放 / 关）。
 func set_music_state(enabled: bool, started: bool) -> void:
-	var label_text: String = ("音乐 · 开" if started else "音乐 · 点按播放") if enabled else "音乐 · 关"
-	if _music != null and _music.has_method("configure"):
-		_music.configure(label_text, "", null, not _music.disabled)
-	elif _music != null:
-		_music.text = label_text
+	if _music == null:
+		return
+	var val: String = ("开" if started else "点按播放") if enabled else "关"
+	var col: Color = PixelTokens.TEXT_POSITIVE if enabled else PixelTokens.TEXT_MUTED
+	if _music.has_method("configure"):
+		_music.configure("音乐", val, null, not _music.disabled)
+		_music.set_value(val, col)
+	else:
+		_music.text = "音乐 · " + val
 
 
 # 同步当前会话运行速率按钮文案。
 func set_game_speed(value: float) -> void:
-	var label_text: String = "游戏速率 · %d×" % int(value)
-	if _speed != null and _speed.has_method("configure"):
-		_speed.configure(label_text, "", null, not _speed.disabled)
-	elif _speed != null:
-		_speed.text = label_text
+	if _speed == null:
+		return
+	var val: String = "%d×" % int(value)
+	if _speed.has_method("configure"):
+		_speed.configure("游戏速率", val, null, not _speed.disabled)
+	else:
+		_speed.text = "游戏速率 · " + val
 
 
 # 同步持久化辅助功能开关（经验共享、升级全属性、无限行动）的选中状态。
 func set_assistance(settings: Dictionary) -> void:
 	for key: String in _assistance_buttons:
 		var btn: BaseButton = _assistance_buttons[key]
-		btn.set_pressed_no_signal(bool(settings.get(key, false)))
+		var on: bool = bool(settings.get(key, false))
+		btn.set_pressed_no_signal(on)
+		if btn.has_method("set_value"):
+			btn.set_value("开" if on else "关", PixelTokens.TEXT_POSITIVE if on else PixelTokens.TEXT_MUTED)
 
 
 # 显示独立悬浮操作提示或错误文案（transient=true 时 2 秒后自动消隐），不改变主菜单高度。
@@ -329,16 +350,24 @@ func _build_main_page() -> void:
 	_end_turn = _button("结束回合", "end_turn")
 	main.add_child(_end_turn)
 	main.add_child(_button("胜利条件", "objective"))
+	_commander_button = _button("指挥官配置", "commander")
+	main.add_child(_commander_button)
+	var sep := ColorRect.new()
+	sep.color = Color(PixelTokens.BORDER_METAL, 0.35)
+	sep.custom_minimum_size = Vector2(0.0, 2.0)
+	main.add_child(sep)
 	_save = _button("保存进度", "save")
 	main.add_child(_save)
 	_load = _button("读取进度", "load")
 	_load.name = "LoadProgress"
 	main.add_child(_load)
-	_commander_button = _button("指挥官配置", "commander")
-	main.add_child(_commander_button)
-	main.add_child(_button("游戏帮助", "help"))
-	main.add_child(_button("辅助功能", "assistance"))
 	main.add_child(_button("游戏设置", "settings"))
+	main.add_child(_button("辅助功能", "assistance"))
+	main.add_child(_button("游戏帮助", "help"))
+	var sep2 := ColorRect.new()
+	sep2.color = Color(PixelTokens.BORDER_METAL, 0.35)
+	sep2.custom_minimum_size = Vector2(0.0, 2.0)
+	main.add_child(sep2)
 	_return_title = _button("回主菜单", "return_title")
 	main.add_child(_return_title)
 
@@ -374,11 +403,43 @@ func _build_settings_page(settings: Dictionary) -> void:
 	_map_controls.add_child(_zoom)
 	_map_controls.add_child(_button("自适应缩放", "fit_map"))
 	_map_controls.add_child(_button("查看全图", "overview"))
+	_battle_anim = _button("", "battle_anim_cycle")
+	_battle_anim.name = "BattleAnimMode"
+	options_box.add_child(_battle_anim)
+	set_battle_anim_mode(str(settings.get("battle_animation_mode", "full")))
+	_turn_pace = _button("", "turn_pace_toggle")
+	_turn_pace.name = "TurnPace"
+	options_box.add_child(_turn_pace)
+	set_turn_pace(bool(settings.get("fast_enemy_turn", false)))
 	_speed = _button("", "speed")
 	_speed.name = "GameSpeed"
 	options_box.add_child(_speed)
 	set_game_speed(Engine.time_scale)
 	options_box.add_child(_button("返回", "back"))
+
+
+# 更新战斗演出模式按钮显示（完整 / 智能精简 / 仅地图快演）。
+func set_battle_anim_mode(mode: String) -> void:
+	if _battle_anim == null:
+		return
+	var labels := {"full": "完整", "smart": "智能精简", "map": "仅地图快演"}
+	var val: String = str(labels.get(mode, "完整"))
+	if _battle_anim.has_method("configure"):
+		_battle_anim.configure("战斗演出", val, null, not _battle_anim.disabled)
+	else:
+		_battle_anim.text = "战斗演出：" + val
+
+
+# 更新敌友回合演出节奏按钮显示（标准 / 疾行）。
+func set_turn_pace(fast: bool) -> void:
+	if _turn_pace == null:
+		return
+	var val: String = "疾行" if fast else "标准"
+	if _turn_pace.has_method("configure"):
+		_turn_pace.configure("回合节奏", val, null, not _turn_pace.disabled)
+		_turn_pace.set_value(val, PixelTokens.TEXT_GOLD if fast else PixelTokens.TEXT_SECONDARY)
+	else:
+		_turn_pace.text = "回合节奏：" + val
 
 
 func _build_speed_page() -> void:
@@ -413,7 +474,6 @@ func _build_assistance_page(settings: Dictionary) -> void:
 	_assisted_victory = _button("直接通关", "confirm_victory")
 	_assisted_victory.name = "AssistedVictory"
 	assistance.add_child(_assisted_victory)
-	assistance.add_child(_label("直接通关需确认后生效。"))
 	assistance.add_child(_button("返回", "back"))
 
 
@@ -488,14 +548,24 @@ func _touch_slider(event: InputEvent, slider: HSlider) -> void:
 func _apply_scale_styles() -> void:
 	var u: int = maxi(1, _px_scale)
 	_surface.set_px_scale(u)
-	var pad_x: int = 8 * u
-	var pad_y: int = 7 * u
-	panel.add_theme_stylebox_override("panel", PixelTheme.empty_box(float(pad_x), float(pad_y)))
+	var pad_x: int = maxi(16, 8 * u)
+	var pad_y: int = maxi(14, 7 * u)
+	panel.add_theme_stylebox_override("panel", PixelTheme.empty_box(0.0, 0.0))
+	var pm: MarginContainer = panel.get_node_or_null("PanelMargin") as MarginContainer
+	if pm != null:
+		pm.add_theme_constant_override("margin_left", pad_x)
+		pm.add_theme_constant_override("margin_right", pad_x)
+		pm.add_theme_constant_override("margin_top", pad_y)
+		pm.add_theme_constant_override("margin_bottom", pad_y)
 	if _notice_surface != null:
 		_notice_surface.set_px_scale(u)
-		_notice_panel.add_theme_stylebox_override(
-			"panel", PixelTheme.empty_box(float(8 * u), float(5 * u))
-		)
+		_notice_panel.add_theme_stylebox_override("panel", PixelTheme.empty_box(0.0, 0.0))
+		var nm: MarginContainer = _notice_panel.get_node_or_null("NoticeMargin") as MarginContainer
+		if nm != null:
+			nm.add_theme_constant_override("margin_left", maxi(14, 7 * u))
+			nm.add_theme_constant_override("margin_right", maxi(14, 7 * u))
+			nm.add_theme_constant_override("margin_top", maxi(10, 5 * u))
+			nm.add_theme_constant_override("margin_bottom", maxi(10, 5 * u))
 	var head_sz: int = PixelTokens.font_size("heading", u)
 	var body_sz: int = PixelTokens.font_size("body", u)
 	for h_lbl: Label in _headings:
@@ -530,19 +600,21 @@ func _layout() -> void:
 	var desired_w: float = float(116 * u) if page == "main" else float(196 * u)
 	var max_w: float = maxf(96.0, safe.size.x - margin_x * 2.0)
 	var panel_w: float = minf(desired_w, max_w)
-	var col_w: float = maxf(48.0, panel_w - float(18 * u))
+	var pad_x: float = float(maxi(16, 8 * u))
+	var pad_y: float = float(maxi(14, 7 * u))
+	var col_w: float = maxf(48.0, panel_w - pad_x * 2.0)
 	_column.custom_minimum_size.x = col_w
-	# 避免隐藏的自动换行 Label 在首帧以 0 宽度计算最小高度，导致菜单面板异常拉长。
-	for lbl: Label in _headings:
-		if lbl.visible:
+	for lbl: Label in _headings + _body_labels:
+		var active: bool = lbl.get_parent() != null and (lbl.get_parent() as Control).visible
+		lbl.custom_minimum_size.x = col_w if active else 0.0
+		if active:
 			lbl.size.x = col_w
-	for lbl: Label in _body_labels:
-		if lbl.visible:
-			lbl.size.x = col_w
-	var pad_total_y: float = float(14 * u)
-	var content_h: float = _column.get_combined_minimum_size().y + pad_total_y
+	var active_page: VBoxContainer = _pages.get(page) as VBoxContainer
+	var body_h: float = _measure_vbox_height(active_page, col_w)
+	var content_h: float = body_h + pad_y * 2.0
 	var max_h: float = maxf(72.0, safe.size.y - margin_y * 2.0)
 	var panel_h: float = minf(content_h, max_h)
+	panel.custom_minimum_size = Vector2.ZERO
 	panel.size = Vector2(panel_w, panel_h)
 	panel.position = safe.get_center() - panel.size * 0.5
 	if _notice_panel != null and _notice_panel.visible:
@@ -558,9 +630,36 @@ func _layout() -> void:
 		_notice_panel.position = Vector2(safe.get_center().x - notice_w * 0.5, desired_y)
 
 
+func _measure_vbox_height(box: VBoxContainer, width: float) -> float:
+	if box == null:
+		return _column.get_combined_minimum_size().y
+	var sep: float = float(box.get_theme_constant("separation"))
+	var total: float = 0.0
+	var count: int = 0
+	for child: Node in box.get_children():
+		if not (child is Control) or not (child as Control).visible:
+			continue
+		var ctrl := child as Control
+		var h: float = 0.0
+		if ctrl is VBoxContainer:
+			h = _measure_vbox_height(ctrl as VBoxContainer, width)
+		elif ctrl is Label:
+			var lbl := ctrl as Label
+			var fsz: int = lbl.get_theme_font_size("font_size")
+			var sz: Vector2 = PixelTheme.FONT.get_multiline_string_size(
+				lbl.text, lbl.horizontal_alignment, width, fsz
+			)
+			h = maxf(float(fsz) + 6.0, sz.y + 6.0)
+		else:
+			h = ctrl.get_combined_minimum_size().y
+		total += h
+		count += 1
+	return total + float(maxi(0, count - 1)) * sep
+
+
 func _page(parent: VBoxContainer, key: String) -> VBoxContainer:
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 4)
+	box.add_theme_constant_override("separation", 8)
 	parent.add_child(box)
 	_pages[key] = box
 	return box
@@ -569,26 +668,24 @@ func _page(parent: VBoxContainer, key: String) -> VBoxContainer:
 func _button(
 	label_text: String, kind: String, details: Dictionary = {}, toggle: bool = false
 ) -> Button:
-	var button: Button
+	var row := PixelRowButton.new()
+	row.bind_assets(_assets)
+	row.set_px_scale(_px_scale)
+	row.toggle_mode = toggle
+	row.configure(label_text, "关" if toggle else "")
 	if toggle:
-		var chk := CheckButton.new()
-		chk.text = label_text
-		chk.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		chk.custom_minimum_size = Vector2(140.0, PixelTokens.MIN_TOUCH_PX)
-		NavigableView.connect_hover_focus(chk)
-		button = chk
-	else:
-		var row := PixelRowButton.new()
-		row.bind_assets(_assets)
-		row.set_px_scale(_px_scale)
-		row.configure(label_text)
-		button = row
-	button.pressed.connect(
+		row.set_value("关", PixelTokens.TEXT_MUTED)
+	row.pressed.connect(
 		func() -> void:
-			_choose(kind, details.merged({"value": button.button_pressed}) if toggle else details)
+			if toggle:
+				var on: bool = row.button_pressed
+				row.set_value(
+					"开" if on else "关", PixelTokens.TEXT_POSITIVE if on else PixelTokens.TEXT_MUTED
+				)
+			_choose(kind, details.merged({"value": row.button_pressed}) if toggle else details)
 	)
-	_row_buttons.append(button)
-	return button
+	_row_buttons.append(row)
+	return row
 
 
 func _choose(kind: String, details: Dictionary) -> void:

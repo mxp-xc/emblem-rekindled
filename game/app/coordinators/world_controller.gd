@@ -310,12 +310,14 @@ func load_saved_progress() -> void:
 		_cfg.menu_layer.set_notice("存档无法读取，当前进度已保留。")
 
 
-# 从中断续玩存档恢复战局或世界进度（经 SaveStore.read_raw + ChapterSession.hydrate_save）。
-func load_continue_game() -> void:
+# 从手动续玩存档（battle_save.json）或独立中断续玩槽（battle_save_suspend.json）恢复战局。
+func load_continue_game(from_suspend: bool = false) -> void:
 	if not _cfg.title_screen.visible or _cfg.title_screen.prologue.visible:
 		return
 	_cfg.unlock_music.call()
-	var envelope: Dictionary = _cfg.save_store.read_raw()
+	var envelope: Dictionary = (
+		_cfg.save_store.read_suspend_raw() if from_suspend else _cfg.save_store.read_raw()
+	)
 	var result: Dictionary = ChapterSession.new().hydrate_save(envelope)
 	if result["ok"]:
 		_cfg.adopt_content.call(result["content"], result.get("battle"))
@@ -327,7 +329,9 @@ func load_continue_game() -> void:
 			_cfg.resume_battle.call(result["battle"])
 	else:
 		push_error(str(result.get("error", "LOAD_FAILED")))
-		_cfg.title_screen.show_message("存档无法读取，原记录已保留。")
+		_cfg.title_screen.show_message(
+			"上次战局无法恢复，原手动存档未受影响。" if from_suspend else "存档无法读取，原记录已保留。"
+		)
 
 
 # 打开 4 槽位存/读档界面，使用 SaveStore.list_slot_summaries() 毫秒级渲染摘要，零全章重演。

@@ -50,6 +50,7 @@ var _reveal_node_id: int = 0
 var _progress_summary: Vector2i = Vector2i(1, 0)
 var _completed: bool = false
 var _bonus_available: bool = false
+var _encounter_node: int = -1
 var _choice_active: bool = false
 var _focus_target := Vector2.ZERO
 var _focus_pending: bool = false
@@ -195,6 +196,7 @@ func show_world_notice(text: String) -> void:
 # 由 WorldController 注入或清除大地图随机遭遇标记及对应的敌人地图待机动画定义。
 func set_world_encounter(marker: Variant, animation_def: Dictionary = {}) -> void:
 	_encounter_ticks = Vector3i(0, 6, 0)
+	_encounter_node = int(marker.get("node", -1)) if marker is Dictionary else -1
 	if marker is Dictionary and not animation_def.is_empty():
 		_encounter_ticks.y = maxi(
 			1, roundi(float(animation_def.get("idleStepSeconds", 0.39)) / _tick_seconds)
@@ -660,11 +662,30 @@ func _draw() -> void:
 	)
 	var on_cur: bool = selected_world_node == _current_node_id
 	var on_next: bool = selected_world_node == _next_node_id
+	var has_encounter: bool = _encounter_node >= 0 and _encounter_node == selected_world_node
 	var badge: String = "● 当前驻地" if on_cur else ("◆ 下一目标" if on_next else "○ 已通据点")
 	var badge_col: Color = (
 		PixelTokens.TEXT_GOLD
 		if on_cur
 		else (PixelTokens.TEXT_POSITIVE if on_next else PixelTokens.TEXT_SECONDARY)
+	)
+	var role_tag: String = (
+		"遭遇战"
+		if has_encounter
+		else (
+			"主线推进"
+			if on_next
+			else (("整备 · 奖励关卡" if _bonus_available else "整备 · 商店") if on_cur else "往返据点")
+		)
+	)
+	var role_col: Color = (
+		PixelTokens.TEXT_DANGER
+		if has_encounter
+		else (
+			PixelTokens.TEXT_GOLD
+			if on_next
+			else (PixelTokens.TEXT_POSITIVE if (on_cur and _bonus_available) else PixelTokens.TEXT_SECONDARY)
+		)
 	)
 	var step_str: String = "通关" if _completed else "第%d战" % _progress_summary.x
 	var meta_str := "%s · %dG" % [step_str, _progress_summary.y]
@@ -707,7 +728,16 @@ func _draw() -> void:
 		Vector2(inner.position.x, bot_base),
 		place,
 		HORIZONTAL_ALIGNMENT_LEFT,
-		inner.size.x,
+		inner.size.x * 0.62,
 		head_sz,
 		PixelTokens.TEXT_PRIMARY
+	)
+	draw_string(
+		PixelTheme.FONT,
+		Vector2(inner.position.x, bot_base),
+		role_tag,
+		HORIZONTAL_ALIGNMENT_RIGHT,
+		inner.size.x,
+		cap_sz,
+		role_col
 	)

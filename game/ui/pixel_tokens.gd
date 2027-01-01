@@ -78,19 +78,17 @@ static func font_size(role: String, px_scale: int = 3) -> int:
 	var scale: int = maxi(1, px_scale)
 	match role:
 		"title":
-			return 14 * scale
+			return maxi(24, 15 * scale)
 		"heading":
-			return 12 * scale
-		"body":
-			return 10 * scale
-		"number":
-			return 10 * scale
+			return maxi(20, 13 * scale)
+		"body", "number":
+			return maxi(17, 11 * scale)
 		"label":
-			return 9 * scale
+			return maxi(15, 10 * scale)
 		"caption":
-			return 8 * scale
+			return maxi(14, 9 * scale)
 		_:
-			return 10 * scale
+			return maxi(17, 11 * scale)
 
 
 # 计算给定布局区域相对于 240x320 原生画布的整数像素缩放倍率（最小为 1）。

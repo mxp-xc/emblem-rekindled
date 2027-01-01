@@ -88,6 +88,8 @@ func setup(content: Dictionary, shared_assets: RefCounted = null) -> void:
 	_card_surface.set_show_corners(true)
 	_card_surface.set_show_shadow(true)
 	_card_surface.bind_assets(_assets)
+	_card_surface.mouse_filter = Control.MOUSE_FILTER_STOP
+	_card_surface.gui_input.connect(_on_card_input)
 	add_child(_card_surface)
 	_badge_label = _make_label(HORIZONTAL_ALIGNMENT_LEFT)
 	_card_surface.add_child(_badge_label)
@@ -215,6 +217,20 @@ func _select_slot(target_slot: int) -> void:
 	_render()
 
 
+func _on_card_input(event: InputEvent) -> void:
+	if page != "slots":
+		return
+	var clicked: bool = (
+		event is InputEventMouseButton
+		and not event.pressed
+		and not event.canceled
+		and event.button_index == MOUSE_BUTTON_LEFT
+	)
+	var tapped: bool = event is InputEventScreenTouch and not event.pressed and not event.canceled
+	if clicked or tapped:
+		_accept()
+
+
 func _accept() -> void:
 	if _records.is_empty():
 		return
@@ -280,7 +296,7 @@ func _render() -> void:
 	_header_surface.visible = show_slots
 	_stepper.visible = show_slots
 	_card_surface.visible = show_slots
-	_softkeys.visible = show_slots
+	_softkeys.hide()
 	for tab_btn: Button in _slot_tabs:
 		tab_btn.visible = show_slots
 	_layout()
@@ -405,7 +421,7 @@ func _layout() -> void:
 	_softkeys.position = Vector2(area.position.x, area.end.y - bar_h)
 	_softkeys.size = Vector2(area.size.x, bar_h)
 	var tabs_y: float = _header_surface.position.y + header_h + gap_y
-	var tab_h: float = clampf(float(15 * u), 24.0, PixelTokens.MIN_TOUCH_PX)
+	var tab_h: float = maxf(44.0, float(18 * u))
 	var tab_gap: float = float(PixelTokens.SPACE_XS * u)
 	var tab_w: float = (content_w - tab_gap * float(SLOT_COUNT - 1)) / float(SLOT_COUNT)
 	for idx: int in range(_slot_tabs.size()):
@@ -419,12 +435,12 @@ func _layout() -> void:
 	_stepper.position = selector_rect.position
 	_stepper.size = selector_rect.size
 	var card_y: float = selector_rect.end.y + gap_y
-	var avail_card_h: float = maxf(float(48 * u), _softkeys.position.y - gap_y - card_y)
-	var card_h: float = minf(avail_card_h, float(118 * u))
+	var avail_card_h: float = maxf(float(48 * u), area.end.y - gap_y - card_y)
+	var card_h: float = minf(avail_card_h, maxf(180.0, float(118 * u)))
 	detail_rect = Rect2(Vector2(area.position.x + pad_x, card_y), Vector2(content_w, card_h))
 	_card_surface.position = detail_rect.position
 	_card_surface.size = detail_rect.size
-	var inner: Rect2 = _card_surface.content_rect().grow(-float(3 * u))
+	var inner: Rect2 = _card_surface.content_rect().grow(-maxf(14.0, float(6 * u)))
 	var row_h: float = maxf(14.0, inner.size.y * 0.24)
 	_badge_label.position = inner.position
 	_badge_label.size = Vector2(inner.size.x * 0.58, row_h)

@@ -191,13 +191,9 @@ func _draw() -> void:
 		return
 	var capsule_rect := Rect2(capsule_x, 2.0, capsule_w, maxf(4.0, size.y - 4.0))
 	var focused: bool = has_focus() or prev_button.has_focus() or next_button.has_focus()
-	draw_rect(capsule_rect, PixelTokens.BORDER_OUTER)
-	draw_rect(
-		capsule_rect.grow(-1.0), PixelTokens.BORDER_GOLD if focused else PixelTokens.BORDER_METAL
-	)
-	var fill_rect: Rect2 = capsule_rect.grow(-float(maxi(2, u)))
-	if fill_rect.has_area():
-		draw_rect(fill_rect, PixelTokens.ROW_SELECTED if focused else PixelTokens.BG_DEEP)
+	draw_rect(capsule_rect, PixelTokens.ROW_SELECTED if focused else Color(PixelTokens.BG_DEEP, 0.72))
+	if focused:
+		draw_rect(capsule_rect, PixelTokens.BORDER_GOLD, false, 1.0)
 	if value_text.is_empty():
 		return
 	var font: Font = FONT

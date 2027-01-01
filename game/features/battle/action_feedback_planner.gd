@@ -49,7 +49,31 @@ static func sequence(
 	var rewards: Dictionary = location.get("rewards", {})
 	var rows: Array[Dictionary] = _build_growth_rows(result, rewards, actors, interface)
 	if not rows.is_empty():
-		queue.append({"kind": "summary", "unit": rows[0]["unit"], "rows": rows})
+		var has_upgrade: bool = false
+		for row: Dictionary in rows:
+			if int(row["levelAfter"]) > int(row["levelBefore"]) or row.has("promotion"):
+				has_upgrade = true
+				break
+		if has_upgrade:
+			queue.append({"kind": "summary", "unit": rows[0]["unit"], "rows": rows})
+		else:
+			var primary: Dictionary = rows[0]
+			for row: Dictionary in rows:
+				if int(row["amount"]) > 0:
+					primary = row
+					break
+			queue.append(
+				{
+					"kind": "exp_toast",
+					"unit": primary["unit"],
+					"name": primary["name"],
+					"before": int(primary["experienceBefore"]),
+					"after": int(primary["experienceAfter"]),
+					"amount": int(primary["amount"]),
+					"sharedCount": maxi(0, rows.size() - 1),
+					"durationUnits": 650,
+				}
+			)
 	var primary_exp: Dictionary = rewards.get("experience", {})
 	if not primary_exp.is_empty() and not tutorial_seen and player_phase:
 		(

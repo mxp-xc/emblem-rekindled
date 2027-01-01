@@ -33,6 +33,7 @@ const CommanderScreen = preload("res://features/menus/commander_screen.gd")
 const GameMenu = preload("res://features/menus/game_menu.gd")
 const SaveSlotScreen = preload("res://features/menus/save_slot_screen.gd")
 const TitleScreen = preload("res://features/menus/title_screen.gd")
+const BattleStatusBar = preload("res://features/tactical_map/battle_status_bar.gd")
 const ItemActions = preload("res://features/tactical_map/item_actions.gd")
 const MapHud = preload("res://features/tactical_map/map_hud.gd")
 const TacticalMap = preload("res://features/tactical_map/tactical_map.gd")
@@ -62,6 +63,7 @@ var world: WorldController
 # 持久化表现层节点（换关仅原地重绑数据，不销毁重建）
 var map: TacticalMap
 var map_hud: MapHud
+var battle_status_bar: BattleStatusBar
 var menu_button: Button
 var unit_panel: UnitMenu
 var unit_information: UnitInformation
@@ -88,6 +90,7 @@ var _full_screen_menu: bool = false
 var _application_paused: bool = false
 var _px_scale: int = 3
 var _theme_builder: PixelTheme = PixelTheme.new()
+var _last_suspend_sig: String = ""
 
 
 func _ready() -> void:
@@ -172,6 +175,7 @@ func set_battlefield_locked(locked: bool, reset_selection: bool = false) -> void
 		if reset_selection:
 			map.cancel_gesture()
 			tactical.reset_selection()
+	sync_battle_status()
 
 
 # 统一编排新开局、推进下一关与世界遭遇战的开场切换、镜头准备与开场剧情。
@@ -184,6 +188,7 @@ func enter_battle_opening(
 	title_screen.hide()
 	world_map_screen.leave_world()
 	map_hud.hide()
+	battle_status_bar.hide()
 	menu_button.hide()
 	map.selected = Vector2i(-1, -1)
 	map.set_movement_field({})
@@ -204,6 +209,7 @@ func enter_battle_opening(
 
 # 战局胜利结算后的唯一收口：累计游玩时长、播放章末评定并切换至世界大地图。
 func handle_battle_outcome(completed: Dictionary, encounter: bool) -> void:
+	save_store.clear_suspend()
 	var progress: Dictionary = completed["progress"].duplicate(true)
 	var minutes: int = world.play_minutes()
 	if minutes >= 0:
@@ -270,20 +276,17 @@ func unlock_music() -> void:
 func show_title() -> void:
 	busy = true
 	battle_field_active = false
+	_last_suspend_sig = ""
 	world.clear_world_state()
 	world_map_screen.leave_world()
-	cutscene_player.hide()
-	opening_commander.hide()
-	map_hud.hide()
-	menu_button.hide()
-	unit_panel.hide()
-	unit_information.hide()
-	item_actions.hide()
-	exchange_screen.hide()
-	target_selection.hide()
-	save_slots.hide()
-	world_inventory_screen.hide()
+	for screen: Control in [
+		cutscene_player, opening_commander, map_hud, battle_status_bar, menu_button, unit_panel,
+		unit_information, item_actions, exchange_screen, target_selection, save_slots,
+		world_inventory_screen
+	]:
+		screen.hide()
 	title_screen.refresh_continue(save_store.has_save())
+	title_screen.refresh_suspend(save_store.has_suspend())
 	title_screen.show()
 	input_router.sync_map_occlusion()
 	change_music("titleMusic")
@@ -324,18 +327,13 @@ func resume_battle(restored_battle: BattleSession) -> void:
 	tactical.reset_selection()
 	set_battlefield_locked(false, false)
 	battle_field_active = true
-	title_screen.hide()
+	for screen: Control in [
+		title_screen, cutscene_player, opening_commander, menu_layer, unit_panel,
+		unit_information, item_actions, exchange_screen, target_selection, save_slots,
+		world_inventory_screen
+	]:
+		screen.hide()
 	world_map_screen.leave_world()
-	cutscene_player.hide()
-	opening_commander.hide()
-	menu_layer.hide()
-	unit_panel.hide()
-	unit_information.hide()
-	item_actions.hide()
-	exchange_screen.hide()
-	target_selection.hide()
-	save_slots.hide()
-	world_inventory_screen.hide()
 	map.clear_presentation()
 	map.set_movement_field({})
 	map.selected = Vector2i(-1, -1)
@@ -347,6 +345,7 @@ func resume_battle(restored_battle: BattleSession) -> void:
 		map_hud.present(Vector2i(int(hero["x"]), int(hero["y"])), hero)
 	map_hud.show()
 	menu_button.show()
+	sync_battle_status()
 	change_music("music")
 	layout_overlays(true)
 
@@ -377,13 +376,9 @@ func set_menu_visible(value: bool) -> void:
 
 # 响应视口尺寸与移动安全区变更，统一刷新安全区、像素主题倍率与所有界面排布。
 func layout_all() -> void:
-	if (
-		map == null
-		or title_screen == null
-		or save_slots == null
-		or world_map_screen == null
-		or world_inventory_screen == null
-	):
+	if map == null or title_screen == null or save_slots == null:
+		return
+	if world_map_screen == null or world_inventory_screen == null:
 		return
 	var safe := Rect2(Vector2.ZERO, size)
 	if OS.has_feature("android") or OS.has_feature("ios"):
@@ -409,11 +404,15 @@ func layout_all() -> void:
 	var hud_h: float = maxf(52.0, 45.0 * minf(safe.size.x / 240.0, safe.size.y / 320.0))
 	map_hud.size = Vector2(safe.size.x, hud_h)
 	map_hud.position = Vector2(safe.position.x, safe.end.y - hud_h)
-	var footer: float = hud_h if map_hud.visible else 0.0
-	map.set_play_area(Rect2(safe.position, Vector2(safe.size.x, safe.size.y - footer)))
-	menu_button.add_theme_constant_override("icon_max_width", roundi(minf(40.0, hud_h * 0.5)))
-	menu_button.size = Vector2.ONE * clampf(hud_h - 4.0, PixelTokens.MIN_TOUCH_PX, 64.0)
-	menu_button.position.y = safe.end.y - menu_button.size.y - 2.0
+	var bar_h: float = BattleStatusBar.preferred_height(safe)
+	var top_h: float = bar_h if battle_field_active else 0.0
+	var play_h: float = safe.size.y - top_h - (hud_h if map_hud.visible else 0.0)
+	map.set_play_area(Rect2(safe.position + Vector2(0, top_h), Vector2(safe.size.x, play_h)))
+	var btn_h: float = maxf(PixelTokens.MIN_TOUCH_PX, bar_h - 4.0)
+	menu_button.add_theme_font_size_override("font_size", PixelTokens.font_size("body", _px_scale))
+	menu_button.add_theme_constant_override("icon_max_width", 22)
+	menu_button.size = Vector2(maxf(98.0, menu_button.get_combined_minimum_size().x + 12.0), btn_h)
+	menu_button.position.y = safe.position.y + floorf((bar_h - btn_h) * 0.5)
 	layout_overlays(true)
 
 
@@ -443,7 +442,8 @@ func layout_overlays(force: bool = false) -> void:
 	_full_screen_menu = full_screen
 	map_hud.position.x = area.position.x
 	map_hud.size.x = area.size.x
-	menu_button.position.x = area.end.x - menu_button.size.x - 4.0
+	battle_status_bar.set_content_area(area, BattleStatusBar.preferred_height(safe))
+	menu_button.position.x = area.end.x - menu_button.size.x - 8.0
 	for screen: Control in [
 		unit_information, item_actions, exchange_screen, target_selection, battle_view
 	]:
@@ -465,6 +465,47 @@ func resolve_unit_portrait(actor: Dictionary) -> Texture2D:
 	if not anim.is_empty() and not anim["frames"].is_empty():
 		return PixelTheme.sprite_icon(load(str(anim["frames"][0]["texture"])))
 	return null
+
+
+# 同步战场顶部状态胶囊（回合/未行动数/警戒区状态），并按需同步独立中断续玩槽。
+func sync_battle_status() -> void:
+	if battle_status_bar == null or battle == null or tactical == null:
+		return
+	var modal: bool = target_selection.visible or item_actions.visible or exchange_screen.visible
+	var active: bool = battle_field_active and not busy and map_hud.visible and not modal
+	battle_status_bar.visible = active
+	menu_button.visible = active
+	map_hud.set_danger_active(tactical.danger_zone_enabled, active)
+	if not active:
+		return
+	tactical.refresh_danger_zone(false)
+	var readiness: Dictionary = battle.turns.readiness()
+	battle_status_bar.present(readiness)
+	if world == null or not battle.can_save():
+		return
+	var snap_hash: int = JSON.stringify(battle.snapshot()["units"]).hash()
+	var cfg: Dictionary = battle.command_configuration()
+	var sig: String = "%s:%d:%d:%d:%d:%d" % [
+		str(content.get("entry", {}).get("chapterPath", "")), int(readiness.get("round", 0)),
+		battle.phase, snap_hash, int(cfg.get("commander", -1)), int(cfg.get("policy", 0)),
+	]
+	if sig != _last_suspend_sig:
+		_last_suspend_sig = sig
+		var bname: String = str(content.get("story", {}).get("battleName", {}).get("text", ""))
+		var saved: Dictionary = save_store.write_suspend(battle, bname, world.play_minutes())
+		if not saved.get("ok", false):
+			push_error("Suspend save failed: " + str(saved))
+
+
+# 在棋盘上实时预览指挥官战旗与受增益友军的阵线联结（空字典时清空）。
+func preview_commander_overlay(cfg: Dictionary) -> void:
+	if map == null or battle == null:
+		return
+	var overlay: Dictionary = (
+		battle.turns.commander_preview(int(cfg["commander"]), int(cfg.get("policy", 0)))
+		if cfg.has("commander") else {}
+	)
+	map.set_danger_zone(null, null, overlay)
 
 
 # 返回当前关卡逻辑帧时长（秒）。
@@ -500,75 +541,52 @@ func _build_interface() -> void:
 	_rebind_interface()
 
 
+func _mount(node: Control, node_name: String = "") -> Control:
+	if not node_name.is_empty():
+		node.name = node_name
+	add_child(node)
+	return node
+
+
 func _build_battlefield_nodes() -> void:
-	map = TacticalMap.new()
-	map.name = "TacticalMap"
+	map = _mount(TacticalMap.new(), "TacticalMap") as TacticalMap
 	map.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	add_child(map)
-	map_hud = MapHud.new()
-	map_hud.name = "MapHud"
-	add_child(map_hud)
-	menu_button = Button.new()
-	menu_button.tooltip_text = "菜单与设置"
+	map_hud = _mount(MapHud.new(), "MapHud") as MapHud
+	battle_status_bar = _mount(BattleStatusBar.new(), "BattleStatusBar") as BattleStatusBar
+	menu_button = _mount(Button.new()) as Button
+	menu_button.text = "设置"
 	menu_button.focus_mode = Control.FOCUS_NONE
+	menu_button.flat = true
+	menu_button.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	menu_button.icon = load("res://ui/icons/settings.svg")
-	menu_button.expand_icon = true
-	add_child(menu_button)
-	unit_panel = UnitMenu.new()
-	unit_panel.name = "UnitStatus"
-	add_child(unit_panel)
-	unit_information = UnitInformation.new()
-	add_child(unit_information)
-	item_actions = ItemActions.new()
-	item_actions.name = "ItemActions"
-	add_child(item_actions)
-	exchange_screen = ExchangeScreen.new()
-	exchange_screen.name = "ExchangeScreen"
-	add_child(exchange_screen)
-	target_selection = TargetSelection.new()
-	target_selection.name = "TargetSelection"
-	add_child(target_selection)
-	battle_view = BattleSceneView.new()
-	battle_view.name = "BattleView"
-	add_child(battle_view)
-	action_feedback = ActionFeedback.new()
-	action_feedback.name = "ActionFeedback"
-	add_child(action_feedback)
-	map_presenter = MapPresentationDirector.new()
-	map_presenter.name = "MapPresentationDirector"
-	add_child(map_presenter)
-	floating_number = FloatingNumber.new()
-	floating_number.name = "FloatingNumber"
-	add_child(floating_number)
-	phase_banner = PhaseBanner.new()
-	phase_banner.name = "PhaseBanner"
-	add_child(phase_banner)
+	menu_button.expand_icon = false
+	menu_button.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	menu_button.add_theme_constant_override("h_separation", 6)
+	for st: String in ["normal", "hover", "pressed", "focus"]:
+		menu_button.add_theme_stylebox_override(st, PixelTheme.empty_box(8.0, 4.0))
+	unit_panel = _mount(UnitMenu.new(), "UnitStatus") as UnitMenu
+	unit_information = _mount(UnitInformation.new()) as UnitInformation
+	item_actions = _mount(ItemActions.new(), "ItemActions") as ItemActions
+	exchange_screen = _mount(ExchangeScreen.new(), "ExchangeScreen") as ExchangeScreen
+	target_selection = _mount(TargetSelection.new(), "TargetSelection") as TargetSelection
+	battle_view = _mount(BattleSceneView.new(), "BattleView") as BattleSceneView
+	action_feedback = _mount(ActionFeedback.new(), "ActionFeedback") as ActionFeedback
+	map_presenter = _mount(MapPresentationDirector.new(), "MapPresentationDirector")
+	floating_number = _mount(FloatingNumber.new(), "FloatingNumber") as FloatingNumber
+	phase_banner = _mount(PhaseBanner.new(), "PhaseBanner") as PhaseBanner
 
 
 func _build_overlay_nodes() -> void:
-	title_screen = TitleScreen.new()
-	title_screen.name = "TitleScreen"
-	add_child(title_screen)
-	world_map_screen = WorldMapScreen.new()
-	world_map_screen.name = "WorldMapScreen"
-	add_child(world_map_screen)
-	cutscene_player = CutscenePlayer.new()
-	cutscene_player.name = "CutscenePlayer"
-	add_child(cutscene_player)
-	opening_commander = CommanderScreen.new()
-	opening_commander.name = "OpeningCommander"
-	add_child(opening_commander)
-	menu_layer = GameMenu.new()
-	add_child(menu_layer)
-	save_slots = SaveSlotScreen.new()
-	save_slots.name = "SaveSlots"
-	add_child(save_slots)
-	world_inventory_screen = WorldInventoryScreen.new()
-	world_inventory_screen.name = "WorldInventory"
-	world_inventory_screen.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
-	add_child(world_inventory_screen)
+	title_screen = _mount(TitleScreen.new(), "TitleScreen") as TitleScreen
+	world_map_screen = _mount(WorldMapScreen.new(), "WorldMapScreen") as WorldMapScreen
+	cutscene_player = _mount(CutscenePlayer.new(), "CutscenePlayer") as CutscenePlayer
+	opening_commander = _mount(CommanderScreen.new(), "OpeningCommander") as CommanderScreen
+	menu_layer = _mount(GameMenu.new()) as GameMenu
+	save_slots = _mount(SaveSlotScreen.new(), "SaveSlots") as SaveSlotScreen
+	world_inventory_screen = _mount(WorldInventoryScreen.new(), "WorldInventory")
 	for screen: Control in [
-		unit_information, item_actions, exchange_screen, target_selection, battle_view
+		world_inventory_screen, unit_information, item_actions,
+		exchange_screen, target_selection, battle_view
 	]:
 		screen.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
 
@@ -600,18 +618,14 @@ func _rebind_interface() -> void:
 	save_slots.setup(content, ui_assets)
 	world_inventory_screen.setup(content, ui_assets)
 	for screen: Control in [
-		world_inventory_screen,
-		unit_information,
-		item_actions,
-		exchange_screen,
-		target_selection,
-		battle_view,
+		world_inventory_screen, unit_information, item_actions, exchange_screen,
+		target_selection, battle_view,
 	]:
 		screen.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
 
 
 func _run_opening_commander_modal(configuration: Dictionary) -> Dictionary:
-	opening_commander.present(configuration)
+	opening_commander.present(configuration, "开始战斗", false)
 	var chosen: Dictionary = await opening_commander.confirmed
 	opening_commander.hide()
 	return chosen
@@ -655,6 +669,17 @@ func _on_menu_intent(kind: String, details: Dictionary) -> void:
 			show_title()
 		"music":
 			_toggle_music()
+		"battle_anim_cycle":
+			var modes: Array[String] = SettingsStore.BATTLE_ANIM_MODES
+			var idx: int = modes.find(str(settings.get("battle_animation_mode", "full")))
+			var next_mode: String = modes[(idx + 1) % modes.size()]
+			settings["battle_animation_mode"] = next_mode
+			menu_layer.set_battle_anim_mode(next_mode)
+			_save_settings()
+		"turn_pace_toggle":
+			settings["fast_enemy_turn"] = not bool(settings.get("fast_enemy_turn", false))
+			menu_layer.set_turn_pace(bool(settings["fast_enemy_turn"]))
+			_save_settings()
 		"volume":
 			settings["volume"] = float(details["value"])
 			player.volume_linear = float(details["value"])
@@ -679,7 +704,10 @@ func _on_menu_intent(kind: String, details: Dictionary) -> void:
 			map.set_zoom(float(details["value"]))
 		"assisted_victory":
 			await _handle_assisted_victory()
+		"commander_preview":
+			preview_commander_overlay(details)
 		"commander_commit":
+			preview_commander_overlay({})
 			var policy: int = int(details["policy"])
 			var res: Dictionary = battle.configure_commander(
 				int(details["commander"]),
@@ -687,6 +715,7 @@ func _on_menu_intent(kind: String, details: Dictionary) -> void:
 				(policy & Enums.CommandPolicy.DEFEND) != 0
 			)
 			if res["ok"]:
+				sync_battle_status()
 				set_menu_visible(true)
 			else:
 				push_error("Commander configuration failed: " + str(res))
@@ -718,15 +747,16 @@ func _toggle_assistance(details: Dictionary) -> void:
 	menu_layer.set_assistance(settings)
 
 
+func _can_run_battle_assist(expected_page: String) -> bool:
+	return (
+		not busy and not title_screen.visible and not cutscene_player.visible
+		and battle_field_active and world.world_progress.is_empty()
+		and menu_layer.page == expected_page
+	)
+
+
 func _handle_restore_actions() -> void:
-	if (
-		busy
-		or title_screen.visible
-		or cutscene_player.visible
-		or not battle_field_active
-		or not world.world_progress.is_empty()
-		or menu_layer.page != "assistance"
-	):
+	if not _can_run_battle_assist("assistance"):
 		return
 	var result: Dictionary = battle.turns.restore_actions_with_assistance()
 	if not result["ok"]:
@@ -737,18 +767,12 @@ func _handle_restore_actions() -> void:
 		return
 	tactical.reset_selection()
 	map.set_units(battle.snapshot()["units"])
+	sync_battle_status()
 	set_menu_visible(false)
 
 
 func _handle_assisted_victory() -> void:
-	if (
-		busy
-		or title_screen.visible
-		or cutscene_player.visible
-		or not battle_field_active
-		or not world.world_progress.is_empty()
-		or menu_layer.page != "confirm_victory"
-	):
+	if not _can_run_battle_assist("confirm_victory"):
 		return
 	var result: Dictionary = battle.turns.win_with_assistance()
 	if not result["ok"]:

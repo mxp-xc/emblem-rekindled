@@ -5,6 +5,7 @@ extends RefCounted
 
 const Enums = preload("res://core/domain_enums.gd")
 const SchemaChecks = preload("res://core/schema_checks.gd")
+const Pathfinder = preload("res://gameplay/pathfinder.gd")
 
 var _ctx: RefCounted
 
@@ -52,6 +53,206 @@ func field(id: int, instance_id: String = "") -> Dictionary:
 	if not instance_id.is_empty() and not _ctx.item_rules.equip(actor, instance_id)["ok"]:
 		return {}
 	return _ctx.map_attack.field(actor, _ctx.combat_rules.weapon_id(actor))
+
+
+# 计算指定单位（默认全部存活可见敌军）的移动与可用武器射程合并危险区（{Vector2i: 1}）。
+func danger_zone(unit_ids: Array = []) -> Dictionary:
+	var result: Dictionary = {}
+	var ids: Array = unit_ids
+	if ids.is_empty():
+		ids = []
+		for actor: Dictionary in _ctx.units.values():
+			if int(actor["faction"]) == Enums.Faction.ENEMY and _ctx.alive(actor):
+				ids.append(int(actor["id"]))
+	var occupied: Dictionary = {}
+	for actor: Dictionary in _ctx.units.values():
+		if _ctx.alive(actor):
+			occupied[Vector2i(int(actor["x"]), int(actor["y"]))] = int(actor["id"])
+	var map_w: int = int(_ctx.battle_map.width)
+	var map_h: int = int(_ctx.battle_map.height)
+	for raw_id: Variant in ids:
+		var uid: int = int(raw_id)
+		var actor: Dictionary = _ctx.units.get(uid, {})
+		if actor.is_empty() or not _ctx.alive(actor):
+			continue
+		var ranges: Array[Vector2i] = _weapon_ranges_for(actor)
+		if ranges.is_empty():
+			continue
+		var origin := Vector2i(int(actor["x"]), int(actor["y"]))
+		var stand_cells: Array[Vector2i] = [origin]
+		if (int(actor.get("policy", 0)) & Enums.AiPolicy.HOLD_POSITION) == 0:
+			var reach: Dictionary = Pathfinder.compute_reach(
+				actor, _ctx.battle_map, _ctx.units.values(), _ctx.alliances
+			)["remaining"]
+			for cell: Vector2i in reach:
+				if cell != origin and (not occupied.has(cell) or int(occupied[cell]) == uid):
+					stand_cells.append(cell)
+		for stand: Vector2i in stand_cells:
+			for r: Vector2i in ranges:
+				for hit: Vector2i in Pathfinder.manhattan_cells(stand, r.x, r.y, map_w, map_h):
+					result[hit] = 1
+	return result
+
+
+# 计算单位在给定移动范围内可停靠格展开后的额外攻击边界格（剔除 move_field 自身格）。
+func attack_reach_cells(id: int, move_field: Dictionary) -> Dictionary:
+	var result: Dictionary = {}
+	if not _ctx.units.has(id) or not _ctx.alive(_ctx.units[id]) or move_field.is_empty():
+		return result
+	var actor: Dictionary = _ctx.units[id]
+	var ranges: Array[Vector2i] = _weapon_ranges_for(actor)
+	if ranges.is_empty():
+		return result
+	var occupied: Dictionary = {}
+	for unit: Dictionary in _ctx.units.values():
+		if _ctx.alive(unit):
+			occupied[Vector2i(int(unit["x"]), int(unit["y"]))] = int(unit["id"])
+	var map_w: int = int(_ctx.battle_map.width)
+	var map_h: int = int(_ctx.battle_map.height)
+	for stand: Vector2i in move_field:
+		if occupied.has(stand) and int(occupied[stand]) != id:
+			continue
+		for r: Vector2i in ranges:
+			for hit: Vector2i in Pathfinder.manhattan_cells(stand, r.x, r.y, map_w, map_h):
+				if not move_field.has(hit):
+					result[hit] = 1
+	return result
+
+
+# 为可行动单位计算直接攻击目标敌军的最优移动落点与武器（优先无反击 > 高回避与伤害 > 最近距离）。
+func best_attack_stance(id: int, target_id: int) -> Dictionary:
+	if (
+		not _ctx.can_act(id)
+		or not _ctx.units.has(target_id)
+		or not _ctx.alive(_ctx.units[target_id])
+	):
+		return SchemaChecks.failure("INVALID_ATTACK_TARGET")
+	var actor: Dictionary = _ctx.units[id]
+	var target: Dictionary = _ctx.units[target_id]
+	if (
+		int(_ctx.alliances[int(actor["faction"])])
+		== int(_ctx.alliances[int(target["faction"])])
+	):
+		return SchemaChecks.failure("INVALID_ATTACK_TARGET")
+	var reach: Dictionary = Pathfinder.compute_reach(
+		actor, _ctx.battle_map, _ctx.units.values(), _ctx.alliances
+	)
+	var occupied: Dictionary = {}
+	for unit: Dictionary in _ctx.units.values():
+		if _ctx.alive(unit):
+			occupied[Vector2i(int(unit["x"]), int(unit["y"]))] = int(unit["id"])
+	var target_cell := Vector2i(int(target["x"]), int(target["y"]))
+	var usable_items: Array[Dictionary] = []
+	for held: Dictionary in actor.get("inventory", []):
+		if not _ctx.combat_rules.can_equip(actor, held):
+			continue
+		var tid: int = int(held["templateId"])
+		if _ctx.combat_rules.action_mode(tid) != "combat":
+			continue
+		var def: Dictionary = _ctx.combat_rules.item_definition(tid)
+		if def.is_empty() or int(def.get("maxRange", 0)) >= 100:
+			continue
+		usable_items.append(
+			{"item": held, "minRange": int(def["minRange"]), "maxRange": int(def["maxRange"])}
+		)
+	if usable_items.is_empty():
+		return SchemaChecks.failure("NO_USABLE_WEAPON")
+	var best_cell := Vector2i(-1, -1)
+	var best_item_id: String = ""
+	var best_score: int = -1000000
+	var commander: Dictionary = _ctx.commander()
+	var equipped_id: String = str(actor.get("equippedInstanceId", ""))
+	for stand: Vector2i in reach["cost"]:
+		if occupied.has(stand) and int(occupied[stand]) != id:
+			continue
+		var dist_to_target: int = absi(stand.x - target_cell.x) + absi(stand.y - target_cell.y)
+		var move_cost: int = int(reach["cost"][stand])
+		for entry: Dictionary in usable_items:
+			if dist_to_target < int(entry["minRange"]) or dist_to_target > int(entry["maxRange"]):
+				continue
+			var sim_actor: Dictionary = actor.duplicate(true)
+			sim_actor["x"] = stand.x
+			sim_actor["y"] = stand.y
+			_ctx.item_rules.equip(sim_actor, str(entry["item"]["id"]))
+			var fc: Dictionary = _ctx.combat_rules.forecast(sim_actor, target, commander)
+			var info: Dictionary = _ctx.combat_rules.information(sim_actor, commander)
+			var no_counter_bonus: int = 0 if bool(fc.get("canCounter", false)) else 500
+			var current_bonus: int = 20 if str(entry["item"]["id"]) == equipped_id else 0
+			var score: int = (
+				no_counter_bonus
+				+ int(info.get("avoid", 0))
+				+ int(fc.get("damage", 0)) * 2
+				+ current_bonus
+				- move_cost * 3
+			)
+			if score > best_score:
+				best_score = score
+				best_cell = stand
+				best_item_id = str(entry["item"]["id"])
+	if best_cell.x < 0:
+		return SchemaChecks.failure("OUT_OF_RANGE")
+	return {"ok": true, "cell": best_cell, "itemId": best_item_id}
+
+
+# 计算选中我方单位在可攻击范围内的全部敌军相克与特攻微标（供沙盘破阵标尺展示）。
+func matchup_pins(id: int, move_field: Dictionary) -> Dictionary:
+	var result: Dictionary = {}
+	if not _ctx.can_act(id) or move_field.is_empty():
+		return result
+	var actor: Dictionary = _ctx.units[id]
+	var reach_outline: Dictionary = attack_reach_cells(id, move_field)
+	var commander: Dictionary = _ctx.commander()
+	for target: Dictionary in _ctx.units.values():
+		if not _ctx.alive(target):
+			continue
+		if int(_ctx.alliances[int(actor["faction"])]) == int(_ctx.alliances[int(target["faction"])]):
+			continue
+		var t_cell := Vector2i(int(target["x"]), int(target["y"]))
+		if not move_field.has(t_cell) and not reach_outline.has(t_cell):
+			continue
+		var stance: Dictionary = best_attack_stance(id, int(target["id"]))
+		if not stance.get("ok", false):
+			continue
+		var sim_actor: Dictionary = actor.duplicate(true)
+		_ctx.item_rules.equip(sim_actor, str(stance["itemId"]))
+		var w_id: int = _ctx.combat_rules.weapon_id(sim_actor)
+		var eff_groups: Array = _ctx.combat_rules.item_definition(w_id).get("effectiveGroups", [])
+		var fc: Dictionary = _ctx.combat_rules.forecast(sim_actor, target, commander)
+		var adv: int = int(fc.get("advantage", 0))
+		var eff: bool = false
+		for group: Variant in eff_groups:
+			if int(group) == int(target.get("classGroup", -1)):
+				eff = true
+				break
+		if adv != 0 or eff:
+			result[int(target["id"])] = {"cell": t_cell, "advantage": adv, "effective": eff}
+	return result
+
+
+func _weapon_ranges_for(actor: Dictionary) -> Array[Vector2i]:
+	var seen: Dictionary = {}
+	var ranges: Array[Vector2i] = []
+	for held: Dictionary in actor.get("inventory", []):
+		if not _ctx.combat_rules.can_equip(actor, held):
+			continue
+		var tid: int = int(held["templateId"])
+		var def: Dictionary = _ctx.combat_rules.item_definition(tid)
+		if def.is_empty():
+			continue
+		if (
+			_ctx.combat_rules.action_mode(tid) == "map_attack"
+			and not _ctx.combat_rules.map_attack_available(tid, _ctx.round_number)
+		):
+			continue
+		var max_r: int = int(def.get("maxRange", 0))
+		if max_r <= 0 or max_r >= 100:
+			continue
+		var min_r: int = maxi(1, int(def.get("minRange", 1)))
+		var pair := Vector2i(min_r, max_r)
+		if not seen.has(pair):
+			seen[pair] = true
+			ranges.append(pair)
+	return ranges
 
 
 # 计算单挑预报数据。

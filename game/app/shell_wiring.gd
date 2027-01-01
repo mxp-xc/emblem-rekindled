@@ -45,7 +45,6 @@ static func build_coordinators(shell: Control) -> void:
 		shell.world_inventory_screen,
 		shell.save_slots,
 		shell.battle_view,
-		shell.opening_commander,
 		shell.unit_information,
 	]
 	router_cfg.is_busy = func() -> bool: return shell.busy
@@ -55,8 +54,9 @@ static func build_coordinators(shell: Control) -> void:
 	router_cfg.on_open_menu = func() -> void: shell.set_menu_visible(true)
 	router_cfg.on_unit_menu_back = func() -> void: shell.tactical.back_from_unit_menu()
 	router_cfg.on_cancel_selection = func() -> void: shell.tactical.cancel_selection()
-	router_cfg.on_unit_info_shortcut = func() -> void: shell.tactical.show_information()
 	router_cfg.on_confirm_selected_unit = func() -> void: shell.tactical.open_selected_unit_menu()
+	router_cfg.on_cycle_ready_unit = func() -> void: shell.tactical.cycle_ready_unit()
+	router_cfg.on_toggle_danger_zone = func() -> void: shell.tactical.toggle_danger_zone()
 	shell.input_router = UiInputRouter.new(router_cfg)
 
 	var dir_cfg := BattleDirector.Config.new()
@@ -70,6 +70,7 @@ static func build_coordinators(shell: Control) -> void:
 	dir_cfg.battle_view = shell.battle_view
 	dir_cfg.action_feedback = shell.action_feedback
 	dir_cfg.map_presenter = shell.map_presenter
+	dir_cfg.floating_number = shell.floating_number
 	dir_cfg.phase_banner = shell.phase_banner
 	dir_cfg.menu_layer = shell.menu_layer
 	dir_cfg.stage_binder = shell.battle_stage_binder
@@ -81,6 +82,11 @@ static func build_coordinators(shell: Control) -> void:
 	dir_cfg.on_victory_completed = shell.handle_battle_outcome
 	dir_cfg.show_title = shell.show_title
 	dir_cfg.get_tick_seconds = shell.get_tick_seconds
+	dir_cfg.is_fast_enemy_turn = func() -> bool:
+		return bool(shell.settings.get("fast_enemy_turn", false))
+	dir_cfg.get_battle_anim_mode = func() -> String:
+		return str(shell.settings.get("battle_animation_mode", "full"))
+	dir_cfg.on_status_changed = shell.sync_battle_status
 	shell.battle_director = BattleDirector.new(dir_cfg)
 
 	var tac_cfg := TacticalController.Config.new()
@@ -104,6 +110,7 @@ static func build_coordinators(shell: Control) -> void:
 	tac_cfg.handle_back = shell.input_router.handle_back
 	tac_cfg.layout_all = shell.layout_all
 	tac_cfg.resolve_unit_portrait = shell.resolve_unit_portrait
+	tac_cfg.on_status_changed = shell.sync_battle_status
 	shell.tactical = TacticalController.new(tac_cfg)
 
 	var world_cfg := WorldController.Config.new()
@@ -137,10 +144,14 @@ static func build_coordinators(shell: Control) -> void:
 static func connect_signals(shell: Control, on_menu_intent: Callable) -> void:
 	shell.map.cell_selected.connect(shell.tactical.on_cell_selected)
 	shell.map.empty_clicked.connect(func() -> void: shell.unit_panel.hide())
+	shell.map.right_clicked.connect(shell.input_router.handle_back)
 	shell.map.cell_double_clicked.connect(shell.tactical.on_cell_double_clicked)
 	shell.map.cell_hovered.connect(shell.tactical.on_hover_cell)
 	shell.map.interacted.connect(shell.unlock_music)
 	shell.map.view_changed.connect(shell.layout_overlays)
+	shell.battle_status_bar.cycle_ready_pressed.connect(shell.tactical.cycle_ready_unit)
+	shell.battle_status_bar.end_turn_pressed.connect(shell.battle_director.end_turn)
+	shell.map_hud.danger_zone_pressed.connect(shell.tactical.toggle_danger_zone)
 	shell.map_hud.visibility_changed.connect(shell.layout_all)
 	shell.menu_button.pressed.connect(func() -> void: shell.set_menu_visible(true))
 	shell.unit_panel.minimum_size_changed.connect(shell.layout_all)
@@ -151,6 +162,7 @@ static func connect_signals(shell: Control, on_menu_intent: Callable) -> void:
 	shell.target_selection.intent.connect(shell.tactical.on_targeting_intent)
 	shell.title_screen.new_game.connect(shell.start_new_game)
 	shell.title_screen.continue_game.connect(shell.load_game)
+	shell.title_screen.resume_suspend.connect(func() -> void: shell.world.load_continue_game(true))
 	shell.title_screen.load_game.connect(func() -> void: shell.world.open_save_slots("load"))
 	shell.title_screen.settings_requested.connect(func() -> void: shell.set_menu_visible(true))
 	shell.title_screen.help_requested.connect(
@@ -173,6 +185,9 @@ static func connect_signals(shell: Control, on_menu_intent: Callable) -> void:
 			shell.input_router.sync_map_occlusion()
 	)
 	shell.menu_layer.intent.connect(on_menu_intent)
+	shell.opening_commander.draft_changed.connect(
+		func(cfg: Dictionary) -> void: shell.preview_commander_overlay(cfg)
+	)
 	shell.save_slots.accepted.connect(shell.world.accept_save_slot)
 	shell.save_slots.back_requested.connect(shell.input_router.sync_map_occlusion)
 	shell.world_inventory_screen.command_requested.connect(shell.world.on_world_inventory_command)

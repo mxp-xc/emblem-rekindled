@@ -92,6 +92,14 @@ func _test_battle_stage_binding(t: RefCounted, app: Control) -> void:
 			actor["x"] = 6
 			actor["y"] = 7
 	t.expect_ok(app.battle.restore_snapshot(state), "布置近战接敌站位")
+	var stance: Dictionary = app.battle.combat.best_attack_stance(attacker_id, defender_id)
+	t.expect_ok(stance, "一步移动+攻击可为射程内敌军计算合法攻击站位与武器")
+	t.expect(not app.battle.combat.danger_zone([defender_id]).is_empty(), "敌方单体危险区非空")
+	var cmd_preview: Dictionary = app.battle.turns.commander_preview(attacker_id, 1)
+	t.expect(cmd_preview.has("commanderCell"), "指挥官预览返回合法指挥官坐标与友军联结")
+	var move_field: Dictionary = app.battle.movement_field(attacker_id)
+	var pins: Dictionary = app.battle.combat.matchup_pins(attacker_id, move_field)
+	t.expect(pins is Dictionary, "沙盘破阵标尺返回合法字典结构")
 	var preview: Dictionary = app.battle.combat.preview(attacker_id, defender_id)
 	t.expect_ok(preview, "战前攻击预测契约有效")
 	var result: Dictionary = app.battle.combat.attack(attacker_id, defender_id)

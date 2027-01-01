@@ -4,6 +4,7 @@ extends Control
 
 const DomainEnums = preload("res://core/domain_enums.gd")
 const PixelTheme = preload("res://ui/pixel_theme.gd")
+const PixelTokens = preload("res://ui/pixel_tokens.gd")
 const UiAssets = preload("res://ui/ui_assets.gd")
 const SHAKE_INSET: float = 9.0
 
@@ -11,6 +12,7 @@ var independent: bool = false
 var hp: Dictionary = {}
 var shake := Vector2.ZERO
 var safe_area: Rect2 = Rect2()
+var bottom_inset: float = 0.0
 var _assets: UiAssets
 var _units: Array = []
 var _forecasts: Dictionary = {}
@@ -83,19 +85,13 @@ func _draw() -> void:
 	var area: Rect2 = _effective_area()
 	if area.size.x <= 0.0 or area.size.y <= 0.0:
 		return
+	if not independent:
+		_draw_modern_forecast(area)
+		return
 	var factor: float = area.size.x / 240.0
-	var reference: Dictionary = (
-		_metadata["nativeReferenceLayout"]
-		if independent
-		else _metadata["forecast"]["nativeReferenceLayout"]
-	)
-	var origin := Vector2(
-		area.position.x,
-		area.position.y + ((area.size.y - 320.0 * factor) * 0.5 if independent else 0.0)
-	)
-	var content_origin: Vector2 = (
-		origin + Vector2(SHAKE_INSET * factor, 0.0) if independent else origin
-	)
+	var reference: Dictionary = _metadata["nativeReferenceLayout"]
+	var origin := Vector2(area.position.x, area.position.y + (area.size.y - 320.0 * factor) * 0.5)
+	var content_origin: Vector2 = origin + Vector2(SHAKE_INSET * factor, 0.0)
 	for side: int in range(mini(2, _units.size())):
 		var actor: Dictionary = _units[side]
 		var position_arr: Array = reference["topRect" if side == 0 else "bottomRect"]
@@ -103,19 +99,13 @@ func _draw() -> void:
 			Vector2(float(position_arr[0]), float(position_arr[1])),
 			Vector2(float(position_arr[2]), float(position_arr[3]))
 		)
-		if not independent and side == 1:
-			rect.position.y = area.size.y / factor - rect.size.y
-		var style: String = (
-			("battle_hud_" if independent else "forecast_hud_") + ("top" if side == 0 else "bottom")
-		)
+		var style: String = "battle_hud_" + ("top" if side == 0 else "bottom")
 		if _textures.has(style):
 			draw_texture_rect(
 				_textures[style], Rect2(origin + rect.position * factor, rect.size * factor), false
 			)
-		var prediction_y: float = (
-			float(_metadata["predictionRow"]["topY" if side == 0 else "bottomY"])
-			if independent
-			else (0.0 if side == 0 else rect.position.y + 5.0)
+		var prediction_y: float = float(
+			_metadata["predictionRow"]["topY" if side == 0 else "bottomY"]
 		)
 		var forecast: Dictionary = _forecasts[str(int(actor["id"]))]
 		for column: Dictionary in _metadata["forecastColumns"]:
@@ -127,20 +117,87 @@ func _draw() -> void:
 				value, content_origin + (start + Vector2(26.0, 6.0)) * factor, factor, true
 			)
 		var current: int = int(hp[int(actor["id"])])
-		if independent:
-			var point: Array = _metadata["currentHp"][
-				"textOriginTop" if side == 0 else "textOriginBottom"
-			]
-			_draw_number(
-				str(current),
-				content_origin + (Vector2(float(point[0]), float(point[1])) + shake) * factor,
-				factor,
-				true
+		var point: Array = _metadata["currentHp"]["textOriginTop" if side == 0 else "textOriginBottom"]
+		_draw_number(
+			str(current),
+			content_origin + (Vector2(float(point[0]), float(point[1])) + shake) * factor,
+			factor,
+			true
+		)
+		_draw_segments(side, current, int(actor["maxHp"]), content_origin, factor)
+
+
+func _draw_modern_forecast(area: Rect2) -> void:
+	var u: int = PixelTokens.integer_scale(area)
+	var bar_h: float = maxf(68.0, float(28 * u))
+	var font: Font = PixelTheme.FONT
+	var body_sz: int = PixelTokens.font_size("body", u)
+	var label_sz: int = PixelTokens.font_size("label", u)
+	for side: int in range(mini(2, _units.size())):
+		var actor: Dictionary = _units[side]
+		var forecast: Dictionary = _forecasts[str(int(actor["id"]))]
+		var is_enemy: bool = int(actor.get("faction", 0)) == DomainEnums.Faction.ENEMY
+		var y0: float = area.position.y if side == 0 else area.end.y - bottom_inset - bar_h
+		var bar := Rect2(area.position.x, y0, area.size.x, bar_h)
+		draw_rect(bar, PixelTokens.BG_HEADER)
+		var edge_y: float = bar.end.y - 1.0 if side == 0 else bar.position.y
+		draw_rect(
+			Rect2(bar.position.x, edge_y, bar.size.x, 2.0 if is_enemy else 1.0),
+			PixelTokens.FACTION_ENEMY if is_enemy else PixelTokens.BORDER_METAL
+		)
+		draw_rect(
+			Rect2(bar.position.x, bar.position.y, 3.0, bar.size.y),
+			PixelTokens.faction_color(int(actor.get("faction", 0)))
+		)
+		var pad_x: float = 12.0
+		var row1_y: float = bar.position.y + bar_h * 0.34 + font.get_ascent(body_sz) * 0.35
+		var row2_y: float = bar.position.y + bar_h * 0.78 + font.get_ascent(label_sz) * 0.35
+		var cursor_x: float = bar.position.x + pad_x
+		var weapon_id: int = int(forecast.get("weapon", 0))
+		var w_name: String = str(actor.get("name", ""))
+		if weapon_id > 0 and _interface["items"].has(str(weapon_id)):
+			var meta: Dictionary = _interface["items"][str(weapon_id)]
+			var icon_key: Variant = meta.get("icon")
+			if icon_key is String and _textures.has(icon_key):
+				var icon_sz: float = maxf(16.0, float(8 * u))
+				draw_texture_rect(
+					_textures[icon_key],
+					Rect2(cursor_x, bar.position.y + (bar_h * 0.5 - icon_sz) * 0.5, icon_sz, icon_sz),
+					false
+				)
+				cursor_x += icon_sz + 6.0
+			w_name = str(meta.get("name", {}).get("text", w_name))
+		draw_string(font, Vector2(cursor_x, row1_y), w_name, 0, -1.0, body_sz, PixelTokens.TEXT_PRIMARY)
+		cursor_x += font.get_string_size(w_name, 0, -1, body_sz).x + 6.0
+		if bool(forecast.get("canAttack", false)):
+			var adv: int = int(forecast.get("advantage", 0))
+			if adv != 0:
+				var adv_col: Color = PixelTokens.TEXT_POSITIVE if adv > 0 else PixelTokens.TEXT_DANGER
+				draw_string(font, Vector2(cursor_x, row1_y), "↑" if adv > 0 else "↓", 0, -1.0, body_sz, adv_col)
+				cursor_x += float(body_sz) * 0.75
+			if bool(forecast.get("double", false)):
+				draw_string(font, Vector2(cursor_x, row1_y), "×2", 0, -1.0, body_sz, PixelTokens.TEXT_GOLD)
+		var cur_hp: int = int(hp.get(int(actor["id"]), int(actor["hp"])))
+		var hp_str: String = "HP %d/%d" % [cur_hp, int(actor["maxHp"])]
+		var hp_w: float = font.get_string_size(hp_str, 0, -1, body_sz).x
+		draw_string(
+			font, Vector2(bar.end.x - pad_x - hp_w, row1_y), hp_str, 0, -1.0, body_sz, PixelTokens.TEXT_FOCUS
+		)
+		var can_atk: bool = bool(forecast.get("canAttack", false))
+		var stats: Array[Array] = [
+			["威力", str(int(forecast["damage"])) if can_atk else "--"],
+			["命中", ("%d%%" % int(forecast["hit"])) if can_atk else "--"],
+			["必杀", ("%d%%" % int(forecast["critical"])) if can_atk else "--"],
+		]
+		var col_w: float = (bar.size.x - pad_x * 2.0) / 3.0
+		for ci: int in range(3):
+			var cx: float = bar.position.x + pad_x + float(ci) * col_w
+			var lbl: String = str(stats[ci][0]) + " "
+			draw_string(font, Vector2(cx, row2_y), lbl, 0, -1.0, label_sz, PixelTokens.TEXT_SECONDARY)
+			var lw: float = font.get_string_size(lbl, 0, -1, label_sz).x
+			draw_string(
+				font, Vector2(cx + lw, row2_y), str(stats[ci][1]), 0, -1.0, label_sz, PixelTokens.TEXT_PRIMARY
 			)
-			_draw_segments(side, current, int(actor["maxHp"]), content_origin, factor)
-		else:
-			_draw_forecast_details(actor, forecast, current, prediction_y, origin, factor)
-			_draw_corners(side, Rect2(origin + rect.position * factor, rect.size * factor), factor)
 
 
 func _draw_forecast_details(

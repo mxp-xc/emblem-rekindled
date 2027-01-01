@@ -6,12 +6,12 @@ extends Control
 signal new_game
 signal load_game
 signal continue_game
+signal resume_suspend
 signal settings_requested
 signal help_requested
 signal interacted
 
 const Constants = preload("res://core/domain_constants.gd")
-const NavigableView = preload("res://ui/navigable_view.gd")
 const PixelSurface = preload("res://ui/primitives/pixel_surface.gd")
 const PixelTokens = preload("res://ui/pixel_tokens.gd")
 const PrologueView = preload("res://ui/prologue_view.gd")
@@ -24,18 +24,19 @@ var prologue: Control
 var splash: Texture2D
 var options: Control
 var load_button: Button
+var suspend_button: Button
 var message: Label
 
 var _assets: RefCounted
 var _selector_surface: Control
 var _buttons: Array[Button] = []
-var _arrows: Array[Button] = []
 var _logos: Array[Texture2D] = []
 var _selected: int = 0
 var _ticks: int = 0
 var _elapsed: float = 0.0
 var _tick_seconds: float = float(Constants.TICK_MILLIS) / 1000.0
 var _has_temporary_progress: bool = false
+var _has_suspend: bool = false
 var _is_error_notice: bool = false
 var _safe_area: Rect2 = Rect2()
 var _px_scale: int = 3
@@ -58,8 +59,6 @@ func setup(
 	_bind_visual_assets()
 	if options != null:
 		_selector_surface.bind_assets(_assets)
-		_arrows[0].icon = _assets.texture("side_arrow_0")
-		_arrows[1].icon = _assets.texture("side_arrow_1")
 		_layout()
 		return
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -76,28 +75,30 @@ func setup(
 	options.name = "Options"
 	options.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(options)
-	for label_text: String in ENTRY_LABELS:
+	for idx: int in range(ENTRY_LABELS.size()):
 		var button := Button.new()
-		button.text = label_text
+		button.text = ENTRY_LABELS[idx]
 		button.focus_mode = Control.FOCUS_NONE
 		button.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		button.pressed.connect(_activate)
-		NavigableView.connect_hover_focus(button)
+		button.pressed.connect(_activate_entry.bind(idx))
+		button.mouse_entered.connect(_select_entry.bind(idx))
 		options.add_child(button)
 		_buttons.append(button)
 	load_button = _buttons[2]
-	for direction: int in [-1, 1]:
-		var arrow := Button.new()
-		var key: String = "side_arrow_0" if direction < 0 else "side_arrow_1"
-		arrow.name = "PrevEntry" if direction < 0 else "NextEntry"
-		arrow.icon = _assets.texture(key)
-		arrow.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		arrow.expand_icon = true
-		arrow.focus_mode = Control.FOCUS_NONE
-		arrow.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		arrow.pressed.connect(_change.bind(direction))
-		options.add_child(arrow)
-		_arrows.append(arrow)
+	suspend_button = Button.new()
+	suspend_button.name = "ResumeSuspend"
+	suspend_button.text = "继续上次战局"
+	suspend_button.focus_mode = Control.FOCUS_NONE
+	suspend_button.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	suspend_button.add_theme_color_override("font_color", PixelTokens.TEXT_GOLD)
+	suspend_button.pressed.connect(
+		func() -> void:
+			interacted.emit()
+			resume_suspend.emit()
+	)
+	suspend_button.mouse_entered.connect(_select_entry.bind(-1))
+	suspend_button.hide()
+	add_child(suspend_button)
 	message = Label.new()
 	message.name = "PromptMessage"
 	message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -125,6 +126,14 @@ func set_safe_area(area: Rect2) -> void:
 	_safe_area = area
 	if prologue != null and prologue.has_method("set_safe_area"):
 		prologue.set_safe_area(_effective_safe_area())
+	_layout()
+
+
+# 按是否存在独立中断续玩槽刷新快捷续玩按钮可见性。
+func refresh_suspend(available: bool) -> void:
+	_has_suspend = available
+	if suspend_button != null:
+		suspend_button.visible = _has_suspend and options != null and options.visible
 	_layout()
 
 
@@ -245,7 +254,9 @@ func _portrait_canvas() -> Rect2:
 
 
 func _change(direction: int) -> void:
-	_selected = posmod(_selected + (1 if direction >= 0 else -1), _buttons.size())
+	var min_idx: int = -1 if _has_suspend else 0
+	var span: int = _buttons.size() - min_idx
+	_selected = min_idx + posmod(_selected - min_idx + (1 if direction >= 0 else -1), span)
 	_is_error_notice = false
 	_refresh()
 	interacted.emit()
@@ -253,17 +264,34 @@ func _change(direction: int) -> void:
 
 func _refresh() -> void:
 	for index: int in range(_buttons.size()):
-		_buttons[index].visible = index == _selected
+		_buttons[index].visible = true
 	_selector_surface.visible = options.visible
 	if not _is_error_notice:
 		message.text = PROMPT_TEXT
 	message.visible = _is_error_notice or not options.visible
+	if _is_error_notice:
+		message.modulate.a = 1.0
 	_apply_styles()
 	_layout()
 
 
+func _select_entry(index: int) -> void:
+	if _selected == index:
+		return
+	_selected = index
+	_apply_styles()
+
+
+func _activate_entry(index: int) -> void:
+	_selected = index
+	_activate()
+
+
 func _activate() -> void:
 	interacted.emit()
+	if _selected == -1 and _has_suspend:
+		resume_suspend.emit()
+		return
 	if _selected < 0 or _selected >= _buttons.size() or _buttons[_selected].disabled:
 		return
 	match _selected:
@@ -321,33 +349,39 @@ func _apply_styles() -> void:
 	var disabled_box: StyleBoxFlat = _flat_box(
 		PixelTokens.BG_SURFACE, PixelTokens.BORDER_OUTER, border_w, 3 * u, u
 	)
-	for btn: Button in _buttons:
-		btn.add_theme_font_size_override("font_size", entry_font)
-		btn.add_theme_stylebox_override("normal", normal_box)
+	var idle_box: StyleBoxFlat = _flat_box(
+		Color(PixelTokens.BG_SURFACE, 0.85), PixelTokens.BORDER_METAL, 1, 3 * u, u
+	)
+	for idx: int in range(_buttons.size()):
+		var btn: Button = _buttons[idx]
+		var is_sel: bool = idx == _selected
+		btn.add_theme_font_size_override("font_size", msg_font)
+		btn.add_theme_stylebox_override("normal", normal_box if is_sel else idle_box)
 		btn.add_theme_stylebox_override("hover", hover_box)
 		btn.add_theme_stylebox_override("focus", hover_box)
 		btn.add_theme_stylebox_override("pressed", pressed_box)
 		btn.add_theme_stylebox_override("disabled", disabled_box)
-		btn.add_theme_color_override("font_color", PixelTokens.TEXT_FOCUS)
+		btn.add_theme_color_override(
+			"font_color", PixelTokens.TEXT_FOCUS if is_sel else PixelTokens.TEXT_PRIMARY
+		)
 		btn.add_theme_color_override("font_hover_color", PixelTokens.TEXT_GOLD)
 		btn.add_theme_color_override("font_pressed_color", PixelTokens.TEXT_GOLD)
 		btn.add_theme_color_override("font_disabled_color", PixelTokens.TEXT_MUTED)
-	var arrow_normal: StyleBoxFlat = _flat_box(
-		PixelTokens.BG_ELEVATED, PixelTokens.BORDER_METAL, border_w, u, u
-	)
-	var arrow_hover: StyleBoxFlat = _flat_box(
-		PixelTokens.ROW_HOVER, PixelTokens.BORDER_GOLD, border_w, u, u
-	)
-	var arrow_pressed: StyleBoxFlat = _flat_box(
-		PixelTokens.ROW_PRESSED, PixelTokens.BORDER_GOLD, border_w, u, u
-	)
-	for arrow: Button in _arrows:
-		arrow.add_theme_font_size_override("font_size", entry_font)
-		arrow.add_theme_constant_override("icon_max_width", 8 * u)
-		arrow.add_theme_stylebox_override("normal", arrow_normal)
-		arrow.add_theme_stylebox_override("hover", arrow_hover)
-		arrow.add_theme_stylebox_override("focus", arrow_hover)
-		arrow.add_theme_stylebox_override("pressed", arrow_pressed)
+	if suspend_button != null:
+		var suspend_sel: bool = _selected == -1
+		var suspend_box: StyleBoxFlat = _flat_box(
+			PixelTokens.BG_ELEVATED, PixelTokens.BORDER_GOLD, 1, 3 * u, u
+		)
+		suspend_button.add_theme_font_size_override("font_size", msg_font)
+		suspend_button.add_theme_stylebox_override("normal", normal_box if suspend_sel else suspend_box)
+		suspend_button.add_theme_stylebox_override("hover", hover_box)
+		suspend_button.add_theme_stylebox_override("focus", hover_box)
+		suspend_button.add_theme_stylebox_override("pressed", pressed_box)
+		suspend_button.add_theme_color_override(
+			"font_color", PixelTokens.TEXT_FOCUS if suspend_sel else PixelTokens.TEXT_GOLD
+		)
+		suspend_button.add_theme_color_override("font_hover_color", PixelTokens.TEXT_FOCUS)
+		suspend_button.add_theme_color_override("font_pressed_color", PixelTokens.TEXT_FOCUS)
 	message.add_theme_font_size_override("font_size", msg_font)
 	message.add_theme_color_override(
 		"font_color", PixelTokens.TEXT_WARNING if _is_error_notice else PixelTokens.TEXT_GOLD
@@ -366,41 +400,40 @@ func _layout() -> void:
 	var factor: float = maxf(0.5, area.size.x / PixelTokens.NATIVE_WIDTH)
 	_selector_surface.set_px_scale(u)
 	_apply_styles()
-	var touch_floor: float = minf(PixelTokens.MIN_TOUCH_PX, area.size.y * 0.16)
-	var bar_h: float = maxf(touch_floor, 18.0 * factor)
-	var arrow_w: float = maxf(touch_floor, 20.0 * factor)
-	var gap: float = float(PixelTokens.SPACE_XS * u)
-	var bar_w: float = clampf(
-		168.0 * factor, arrow_w * 2.4, maxf(96.0, area.size.x - 16.0 * factor)
-	)
-	var center_y: float = area.position.y + area.size.y * 0.5
-	var desired_y: float = center_y + 62.0 * factor
-	var pad_outer: float = float(6 * u)
-	var max_bar_y: float = area.end.y - bar_h - pad_outer - float(14 * u)
-	var bar_y: float = clampf(
-		desired_y, area.position.y + pad_outer, maxf(area.position.y, max_bar_y)
-	)
-	options.size = Vector2(bar_w, bar_h)
-	options.position = Vector2(area.get_center().x - bar_w * 0.5, bar_y)
-	_selector_surface.position = options.position - Vector2(pad_outer, pad_outer)
-	_selector_surface.size = options.size + Vector2(pad_outer * 2.0, pad_outer * 2.0)
+	var touch_floor: float = minf(PixelTokens.MIN_TOUCH_PX, area.size.y * 0.12)
+	var row_h: float = maxf(maxf(52.0, touch_floor), 18.0 * factor)
+	var gap: float = maxf(8.0, float(PixelTokens.SPACE_SM * u))
+	var bar_w: float = clampf(168.0 * factor, 180.0, maxf(96.0, area.size.x - 24.0 * factor))
+	var row_count: int = _buttons.size() + (1 if _has_suspend else 0)
+	var list_h: float = float(row_count) * row_h + float(maxi(0, row_count - 1)) * gap
+	var pad_outer: float = maxf(14.0, float(6 * u))
+	var min_y: float = area.position.y + pad_outer
+	var max_y: float = maxf(min_y, area.end.y - list_h - pad_outer)
+	var list_y: float = clampf(area.get_center().y - list_h * 0.5, min_y, max_y)
+	var start_x: float = area.get_center().x - bar_w * 0.5
+	var y_off: float = 0.0
+	if suspend_button != null:
+		suspend_button.visible = _has_suspend and options.visible
+		if _has_suspend:
+			suspend_button.custom_minimum_size = Vector2(bar_w, row_h)
+			suspend_button.position = Vector2(start_x, list_y)
+			suspend_button.size = Vector2(bar_w, row_h)
+			y_off = row_h + gap
+	options.position = Vector2(start_x, list_y + y_off)
+	options.size = Vector2(bar_w, list_h - y_off)
+	_selector_surface.position = Vector2(start_x - pad_outer, list_y - pad_outer)
+	_selector_surface.size = Vector2(bar_w + pad_outer * 2.0, list_h + pad_outer * 2.0)
 	_selector_surface.visible = options.visible
-	var center_btn_w: float = maxf(32.0, bar_w - (arrow_w + gap) * 2.0)
-	for button: Button in _buttons:
-		button.position = Vector2(arrow_w + gap, 0.0)
-		button.size = Vector2(center_btn_w, bar_h)
-	_arrows[0].position = Vector2.ZERO
-	_arrows[0].size = Vector2(arrow_w, bar_h)
-	_arrows[1].position = Vector2(bar_w - arrow_w, 0.0)
-	_arrows[1].size = Vector2(arrow_w, bar_h)
-	var msg_h: float = maxf(24.0, 22.0 * factor)
+	for idx: int in range(_buttons.size()):
+		_buttons[idx].custom_minimum_size = Vector2(bar_w, row_h)
+		_buttons[idx].position = Vector2(0.0, float(idx) * (row_h + gap))
+		_buttons[idx].size = Vector2(bar_w, row_h)
+	var msg_h: float = maxf(28.0, 22.0 * factor)
+	var prompt_y: float = area.position.y + area.size.y * 0.5 + 62.0 * factor
 	var msg_y: float = (
-		minf(
-			area.end.y - msg_h - float(2 * u),
-			_selector_surface.position.y + _selector_surface.size.y + float(2 * u)
-		)
+		maxf(area.position.y + float(4 * u), _selector_surface.position.y - msg_h - float(4 * u))
 		if options.visible
-		else bar_y
+		else minf(area.end.y - msg_h - float(14 * u), prompt_y)
 	)
 	message.position = Vector2(area.position.x + float(6 * u), msg_y)
 	message.size = Vector2(maxf(24.0, area.size.x - float(12 * u)), msg_h)
@@ -433,36 +466,33 @@ func _draw() -> void:
 		var logo_size: Vector2 = Vector2(188.0, 43.0) * factor
 		var logo_pos := Vector2(center.x - logo_size.x * 0.5, center.y - 21.0 * factor)
 		draw_texture_rect(logo_tex, Rect2(logo_pos, logo_size), false)
-	if options != null and options.visible and _buttons.size() > 1:
-		var dot_sz: float = float(2 * u)
-		var pitch: float = float(5 * u)
-		var total_w: float = float(_buttons.size()) * pitch - float(3 * u)
-		var start_x: float = area.get_center().x - total_w * 0.5
-		var dot_y: float = minf(
-			area.end.y - dot_sz - float(u),
-			_selector_surface.position.y + _selector_surface.size.y + float(2 * u)
-		)
-		for idx: int in range(_buttons.size()):
-			var d_pos := Vector2(start_x + float(idx) * pitch, dot_y)
-			draw_rect(
-				Rect2(d_pos - Vector2.ONE, Vector2(dot_sz + 2.0, dot_sz + 2.0)),
-				PixelTokens.BORDER_OUTER
+	if options != null and options.visible:
+		draw_rect(area, Color(PixelTokens.BG_DEEP, 0.58))
+	if message != null and message.visible:
+		if _is_error_notice:
+			message.modulate.a = 1.0
+			var pill_w: float = minf(
+				area.size.x - float(16 * u), maxf(132.0 * factor, message.size.x * 0.78)
 			)
-			draw_rect(
-				Rect2(d_pos, Vector2(dot_sz, dot_sz)),
-				PixelTokens.TEXT_GOLD if idx == _selected else PixelTokens.BORDER_METAL
+			var pill_rect := Rect2(
+				Vector2(area.get_center().x - pill_w * 0.5, message.position.y - float(2 * u)),
+				Vector2(pill_w, message.size.y + float(4 * u))
 			)
-	elif message != null and message.visible:
-		var pill_w: float = minf(
-			area.size.x - float(16 * u), maxf(132.0 * factor, message.size.x * 0.78)
-		)
-		var pill_rect := Rect2(
-			Vector2(area.get_center().x - pill_w * 0.5, message.position.y - float(2 * u)),
-			Vector2(pill_w, message.size.y + float(4 * u))
-		)
-		PixelSurface.draw_surface(
-			self, pill_rect, "danger" if _is_error_notice else "header", u, _assets, false, true, 0
-		)
+			PixelSurface.draw_surface(self, pill_rect, "danger", u, _assets, false, true, 0)
+		else:
+			var ribbon_w: float = minf(area.size.x, 180.0 * factor)
+			var ribbon_rect := Rect2(
+				Vector2(area.get_center().x - ribbon_w * 0.5, message.position.y - float(2 * u)),
+				Vector2(ribbon_w, message.size.y + float(4 * u))
+			)
+			draw_rect(ribbon_rect, Color(PixelTokens.BG_DEEP, 0.52))
+			var line_col := Color(PixelTokens.BORDER_GOLD, 0.45)
+			draw_rect(Rect2(ribbon_rect.position, Vector2(ribbon_w, 1.0)), line_col)
+			draw_rect(
+				Rect2(ribbon_rect.position.x, ribbon_rect.end.y - 1.0, ribbon_w, 1.0), line_col
+			)
+			var pulse: float = 0.72 + 0.28 * absf(sin(float(_ticks) * 0.35))
+			message.modulate.a = pulse
 
 
 static func _flat_box(

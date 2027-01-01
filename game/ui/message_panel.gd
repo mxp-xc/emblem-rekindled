@@ -166,14 +166,14 @@ func _reflow() -> void:
 	var area: Rect2 = _content_area if _content_area.has_area() else PixelTheme.portrait_area(size)
 	_factor = maxf(0.25, minf(area.size.x / 240.0, area.size.y / 320.0))
 	_native_width = maxi(1, floori(area.size.x / _factor))
-	var width: int = _native_width - (57 if portrait.visible else 2) - (0 if _portrait_right else 2)
+	var width: int = _native_width - (64 if portrait.visible else 16)
 	_lines = PixelTheme.wrap_text(full_text, float(maxi(16, width)), native_font_size)
 	_text.text = "\n".join(_lines)
 	line_index = mini(line_index, maxi(0, _lines.size() - 2))
-	panel_rect = Rect2(area.position.x, area.end.y - 48.0 * _factor, area.size.x, 48.0 * _factor)
+	panel_rect = Rect2(area.position.x, area.end.y - 56.0 * _factor, area.size.x, 56.0 * _factor)
 	if notice_mode:
 		var rows: int = _lines.size() + (1 if heading_label.visible else 0)
-		var height: int = 28 if rows == 1 else 10 + rows * 19
+		var height: int = 32 if rows == 1 else 14 + rows * 19
 		panel_rect.size.y = float(height) * _factor
 		panel_rect.position.y = area.position.y + (area.size.y - panel_rect.size.y) * 0.5
 
@@ -184,26 +184,29 @@ func _layout() -> void:
 	_reflow()
 	var factor: float = _factor
 	var left_offset: int = (
-		57 if portrait.visible and not _portrait_right else (2 if notice_mode else 6)
+		58 if portrait.visible and not _portrait_right else (6 if notice_mode else 8)
 	)
 	var right_margin: int = (
-		57 if portrait.visible and _portrait_right else (2 if notice_mode else 6)
+		58 if portrait.visible and _portrait_right else (6 if notice_mode else 8)
 	)
-	var top: int = 24 if notice_mode and heading_label.visible else 5
-	_clip.position = panel_rect.position + Vector2(float(left_offset), float(top)) * factor
-	_clip.size = (
-		Vector2(
-			float(maxi(8, _native_width - left_offset - right_margin)),
-			float(_lines.size() * 19 if notice_mode else 38)
-		)
-		* factor
+	var clip_w: float = float(maxi(8, _native_width - left_offset - right_margin)) * factor
+	var clip_h: float = float(_lines.size() * 19 if notice_mode else 38) * factor
+	var clip_y: float = (
+		panel_rect.position.y + (panel_rect.size.y - clip_h) * 0.5
+		if notice_mode and not heading_label.visible
+		else panel_rect.position.y + float(24 if notice_mode and heading_label.visible else 9) * factor
 	)
+	_clip.position = Vector2(panel_rect.position.x + float(left_offset) * factor, clip_y)
+	_clip.size = Vector2(clip_w, clip_h)
 	_text.horizontal_alignment = (
 		HORIZONTAL_ALIGNMENT_CENTER if notice_mode else HORIZONTAL_ALIGNMENT_LEFT
 	)
-	_text.size.x = _clip.size.x
-	_text.position = Vector2(0.0, float(-line_index * 19 + _scroll)) * factor
-	var font_size: int = maxi(8, roundi(float(native_font_size) * factor))
+	_text.vertical_alignment = (
+		VERTICAL_ALIGNMENT_CENTER if notice_mode else VERTICAL_ALIGNMENT_TOP
+	)
+	_text.size = Vector2(_clip.size.x, clip_h if notice_mode else _text.size.y)
+	_text.position = Vector2(0.0, 0.0 if notice_mode else float(-line_index * 19 + _scroll) * factor)
+	var font_size: int = maxi(14, roundi(float(native_font_size) * factor))
 	_text.add_theme_font_size_override("font_size", font_size)
 	_text.add_theme_constant_override(
 		"line_spacing", roundi(19.0 * factor - FONT.get_height(font_size))
@@ -215,10 +218,12 @@ func _layout() -> void:
 	_text.add_theme_color_override(
 		"font_shadow_color", PixelTokens.TRANSPARENT if is_parchment else PixelTokens.TEXT_SHADOW
 	)
-	portrait.position = panel_rect.position - Vector2(0.0, 7.0 * factor)
-	if _portrait_right:
-		portrait.position.x += float(_native_width - 55) * factor
-	portrait.size = Vector2(55.0, 55.0) * factor
+	var inset: float = 3.0 * factor
+	portrait.size = Vector2(50.0, 50.0) * factor
+	portrait.position = Vector2(
+		panel_rect.end.x - 53.0 * factor if _portrait_right else panel_rect.position.x + inset,
+		panel_rect.position.y + inset
+	)
 	portrait.queue_redraw()
 	speaker_label.position = panel_rect.position + Vector2(6.0, -19.0) * factor
 	speaker_label.add_theme_font_size_override("font_size", maxi(8, roundi(12.0 * factor)))
@@ -240,7 +245,7 @@ func _draw() -> void:
 	var top_col: Color = tone_pair[0]
 	var bottom_col: Color = tone_pair[1]
 	draw_rect(panel_rect, bottom_col)
-	var border_px: float = 5.0 * factor
+	var border_px: float = 2.0
 	var inner_h: float = maxf(0.0, panel_rect.size.y - border_px * 2.0)
 	var steps: int = mini(12, maxi(1, floori(inner_h / maxf(1.0, factor))))
 	for idx: int in range(steps):
@@ -256,62 +261,25 @@ func _draw() -> void:
 			top_col.lerp(bottom_col, ratio)
 		)
 	_draw_closed_frame(panel_rect, factor)
+	if not notice_mode and _tone in ["ally", "enemy"]:
+		var edge_x: float = (
+			panel_rect.end.x - 3.0 if _portrait_right else panel_rect.position.x + 1.0
+		)
+		draw_rect(
+			Rect2(edge_x, panel_rect.position.y + 1.0, 2.0, maxf(0.0, panel_rect.size.y - 2.0)),
+			PixelTokens.FACTION_ENEMY if _tone == "enemy" else PixelTokens.FACTION_PLAYER
+		)
 	if portrait.visible:
-		draw_rect(Rect2(portrait.position, portrait.size), PixelTokens.BG_DEEP)
+		draw_rect(Rect2(portrait.position, portrait.size), PixelTokens.BG_SURFACE.darkened(0.22))
 	if speaker_label.visible:
 		_draw_speaker_badge(factor)
 	if reading and _scroll == 0 and (not notice_mode or _remaining_units < 0):
 		_draw_page_indicator(factor)
 
 
-func _draw_closed_frame(rect: Rect2, factor: float) -> void:
-	var b: float = 5.0 * factor
-	var mid_w: float = maxf(0.0, rect.size.x - b * 2.0)
-	var mid_h: float = maxf(0.0, rect.size.y - b * 2.0)
-	if _frame != null:
-		if mid_w > 0.0:
-			draw_texture_rect_region(
-				_frame,
-				Rect2(rect.position.x + b, rect.position.y, mid_w, b),
-				Rect2(5.0, 0.0, 22.0, 5.0)
-			)
-			draw_texture_rect_region(
-				_frame,
-				Rect2(rect.position.x + b, rect.end.y - b, mid_w, b),
-				Rect2(5.0, 27.0, 22.0, 5.0)
-			)
-		if mid_h > 0.0:
-			draw_texture_rect_region(
-				_frame,
-				Rect2(rect.position.x, rect.position.y + b, b, mid_h),
-				Rect2(0.0, 5.0, 5.0, 22.0)
-			)
-			draw_texture_rect_region(
-				_frame,
-				Rect2(rect.end.x - b, rect.position.y + b, b, mid_h),
-				Rect2(27.0, 5.0, 5.0, 22.0)
-			)
-		draw_texture_rect_region(
-			_frame, Rect2(rect.position, Vector2(b, b)), Rect2(0.0, 0.0, 5.0, 5.0)
-		)
-		draw_texture_rect_region(
-			_frame,
-			Rect2(Vector2(rect.end.x - b, rect.position.y), Vector2(b, b)),
-			Rect2(27.0, 0.0, 5.0, 5.0)
-		)
-		draw_texture_rect_region(
-			_frame,
-			Rect2(Vector2(rect.position.x, rect.end.y - b), Vector2(b, b)),
-			Rect2(0.0, 27.0, 5.0, 5.0)
-		)
-		draw_texture_rect_region(
-			_frame, Rect2(rect.end - Vector2(b, b), Vector2(b, b)), Rect2(27.0, 27.0, 5.0, 5.0)
-		)
-		return
-	var u: float = maxf(1.0, floorf(factor))
-	draw_rect(rect, PixelTokens.BORDER_OUTER, false, u)
-	draw_rect(rect.grow(-u), PixelTokens.BORDER_HIGHLIGHT, false, u)
-	draw_rect(rect.grow(-u * 2.0), PixelTokens.BORDER_METAL, false, u)
+func _draw_closed_frame(rect: Rect2, _factor: float) -> void:
+	draw_rect(rect, PixelTokens.BORDER_OUTER, false, 1.0)
+	draw_rect(rect.grow(-1.0), PixelTokens.BORDER_METAL, false, 1.0)
 
 
 func _draw_speaker_badge(factor: float) -> void:
@@ -327,12 +295,11 @@ func _draw_speaker_badge(factor: float) -> void:
 	var badge_fill: Color = (
 		PixelTokens.TONE_ENEMY_TOP if _tone == "enemy" else PixelTokens.BG_HEADER
 	)
-	var u: float = maxf(1.0, floorf(factor))
 	draw_rect(badge_rect, PixelTokens.BORDER_OUTER)
-	draw_rect(badge_rect.grow(-u), PixelTokens.BORDER_GOLD)
-	var inner: Rect2 = badge_rect.grow(-u * 2.0)
+	var inner: Rect2 = badge_rect.grow(-1.0)
 	if inner.has_area():
 		draw_rect(inner, badge_fill)
+		draw_rect(inner, PixelTokens.BORDER_METAL, false, 1.0)
 
 
 func _draw_page_indicator(factor: float) -> void:
@@ -352,45 +319,16 @@ func _draw_page_indicator(factor: float) -> void:
 func _on_portrait_draw() -> void:
 	if not portrait.visible or portrait.size.x <= 4.0:
 		return
-	var u: float = maxf(1.0, floorf(_factor))
 	var box := Rect2(Vector2.ZERO, portrait.size)
-	portrait.draw_rect(Rect2(box.position, Vector2(box.size.x, u)), PixelTokens.BORDER_OUTER)
-	portrait.draw_rect(
-		Rect2(Vector2(box.position.x, box.end.y - u), Vector2(box.size.x, u)),
-		PixelTokens.BORDER_OUTER
-	)
-	portrait.draw_rect(Rect2(box.position, Vector2(u, box.size.y)), PixelTokens.BORDER_OUTER)
-	portrait.draw_rect(
-		Rect2(Vector2(box.end.x - u, box.position.y), Vector2(u, box.size.y)),
-		PixelTokens.BORDER_OUTER
-	)
-	var gold_box: Rect2 = box.grow(-u)
-	portrait.draw_rect(
-		Rect2(gold_box.position, Vector2(gold_box.size.x, u)), PixelTokens.BORDER_GOLD
-	)
-	portrait.draw_rect(
-		Rect2(Vector2(gold_box.position.x, gold_box.end.y - u), Vector2(gold_box.size.x, u)),
-		PixelTokens.BORDER_GOLD
-	)
-	portrait.draw_rect(
-		Rect2(gold_box.position, Vector2(u, gold_box.size.y)), PixelTokens.BORDER_GOLD
-	)
-	portrait.draw_rect(
-		Rect2(Vector2(gold_box.end.x - u, gold_box.position.y), Vector2(u, gold_box.size.y)),
-		PixelTokens.BORDER_GOLD
-	)
-	var sheen_box: Rect2 = gold_box.grow(-u)
-	portrait.draw_rect(Rect2(sheen_box.position, Vector2(u * 2.0, u)), PixelTokens.TEXT_FOCUS)
-	portrait.draw_rect(Rect2(sheen_box.position, Vector2(u, u * 2.0)), PixelTokens.TEXT_FOCUS)
+	portrait.draw_rect(box, PixelTokens.BORDER_OUTER, false, 1.0)
+	portrait.draw_rect(box.grow(-1.0), PixelTokens.BORDER_METAL, false, 1.0)
 
 
 static func _tone_gradient(tone: String) -> Array[Color]:
 	match tone:
 		"enemy":
-			return [PixelTokens.TONE_ENEMY_TOP, PixelTokens.TONE_ENEMY_BOTTOM]
+			return [PixelTokens.TONE_ENEMY_TOP, PixelTokens.BG_HEADER]
 		"narration":
 			return [PixelTokens.TONE_NARRATION_TOP, PixelTokens.TONE_NARRATION_BOTTOM]
-		"notice":
-			return [PixelTokens.TONE_NOTICE_TOP, PixelTokens.TONE_NOTICE_BOTTOM]
 		_:
-			return [PixelTokens.TONE_ALLY_TOP, PixelTokens.TONE_ALLY_BOTTOM]
+			return [PixelTokens.BG_HEADER, PixelTokens.BG_SURFACE]

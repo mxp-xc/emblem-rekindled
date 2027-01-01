@@ -15,6 +15,7 @@ const ItemActions = preload("res://features/tactical_map/item_actions.gd")
 const MapHud = preload("res://features/tactical_map/map_hud.gd")
 const TacticalMap = preload("res://features/tactical_map/tactical_map.gd")
 const UnitMenu = preload("res://features/tactical_map/unit_menu.gd")
+const FloatingNumber = preload("res://ui/feedback/floating_number.gd")
 const PhaseBanner = preload("res://ui/feedback/phase_banner.gd")
 
 
@@ -30,6 +31,7 @@ class Config:
 	var battle_view: BattleSceneView
 	var action_feedback: ActionFeedback
 	var map_presenter: MapPresentationDirector
+	var floating_number: FloatingNumber
 	var phase_banner: PhaseBanner
 	var menu_layer: GameMenu
 	var stage_binder: BattleStageBinder
@@ -49,6 +51,12 @@ class Config:
 	var show_title: Callable
 	# () -> float：返回当前关卡逻辑帧时长（秒）
 	var get_tick_seconds: Callable
+	# () -> bool：是否开启敌友回合疾行节奏
+	var is_fast_enemy_turn: Callable
+	# () -> String：当前战斗演出模式（full / smart / map）
+	var get_battle_anim_mode: Callable
+	# () -> void：行动或阶段完成后刷新顶部状态胶囊与危险区
+	var on_status_changed: Callable
 
 
 var _cfg: Config
@@ -96,6 +104,7 @@ func present_player_action(result: Dictionary) -> void:
 	await present_action_visuals(result)
 	_cfg.set_battlefield_locked.call(false, false)
 	_cfg.menu_button.show()
+	_notify_status_changed()
 	if not _battle.outcome.is_empty():
 		await finish_outcome()
 
@@ -180,6 +189,7 @@ func end_turn() -> void:
 	var hero: Dictionary = _battle.unit(hero_id)
 	if not hero.is_empty():
 		_cfg.map_hud.present(Vector2i(int(hero["x"]), int(hero["y"])), hero)
+	_notify_status_changed()
 
 
 # 结算战局胜负：播放胜利/败北剧情、提交胜利进度并移交 AppShell 完成世界或标题切换。
@@ -303,14 +313,98 @@ func _play_combat(result: Dictionary) -> void:
 		for sequence: String in result["storyBefore"]:
 			await _cfg.cutscene_player.play(_content["story"]["sequences"][sequence])
 		_cfg.map.set_units(result.get("finalUnits", _battle.snapshot()["units"]))
-	_cfg.change_music.call("battleMusic")
-	var played: Dictionary = await _cfg.battle_view.play(result)
-	_cfg.change_music.call("music")
-	_cfg.sync_map_occlusion.call()
-	if not played["ok"]:
-		push_error(played["error"])
-		await _cfg.cutscene_player.show_notice("战斗演出无法播放，结算结果已保留。", "继续")
+	var mode: String = (
+		str(_cfg.get_battle_anim_mode.call()) if _cfg.get_battle_anim_mode.is_valid() else "full"
+	)
+	if _should_use_stage(result, mode):
+		_cfg.change_music.call("battleMusic")
+		var played: Dictionary = await _cfg.battle_view.play(result)
+		_cfg.change_music.call("music")
+		_cfg.sync_map_occlusion.call()
+		if not played["ok"]:
+			push_error(played["error"])
+			await _cfg.cutscene_player.show_notice("战斗演出无法播放，结算结果已保留。", "继续")
+	else:
+		await _play_inline_combat(result)
 	await _present_retirements(result.get("retirements", []), result.get("preRetirementUnits", []))
+
+
+func _should_use_stage(result: Dictionary, mode: String) -> bool:
+	if mode == "full":
+		return true
+	if mode == "map":
+		return false
+	if not result.get("storyBefore", []).is_empty():
+		return true
+	var boss_ids: Array = (
+		_content.get("rules", {}).get("chapterRules", {}).get("namedBossSourceIds", [])
+	)
+	for participant: Dictionary in result.get("participants", []):
+		if int(participant.get("faction", -1)) != Enums.Faction.ENEMY:
+			continue
+		var uid: int = int(participant.get("id", -1))
+		var src_id: int = int(participant.get("sourceId", uid))
+		if bool(participant.get("isBoss", false)) or uid in boss_ids or src_id in boss_ids:
+			return true
+	for strike: Dictionary in result.get("strikes", []):
+		if bool(strike.get("critical", false)):
+			return true
+	for retirement: Dictionary in result.get("retirements", []):
+		var retired: Dictionary = _battle.unit(int(retirement.get("unitId", -1)))
+		var r_uid: int = int(retired.get("id", -1))
+		var r_src: int = int(retired.get("sourceId", r_uid))
+		var is_boss: bool = (
+			int(retired.get("faction", -1)) == Enums.Faction.ENEMY
+			and (bool(retired.get("isBoss", false)) or r_uid in boss_ids or r_src in boss_ids)
+		)
+		if bool(retired.get("formal", false)) or is_boss:
+			return true
+	return false
+
+
+func _play_inline_combat(result: Dictionary) -> void:
+	var displayed: Array = result.get("preCombatUnits", _battle.snapshot()["units"]).duplicate(true)
+	var by_id: Dictionary = {}
+	for unit: Dictionary in displayed:
+		by_id[int(unit["id"])] = unit
+	_cfg.map.set_units(displayed)
+	var tick_sec: float = float(_cfg.get_tick_seconds.call())
+	for strike: Dictionary in result.get("strikes", []):
+		var atk_id: int = int(strike.get("attacker", -1))
+		var def_id: int = int(strike.get("defender", -1))
+		var atk_u: Dictionary = by_id.get(atk_id, {})
+		var def_u: Dictionary = by_id.get(def_id, {})
+		if atk_u.is_empty() or def_u.is_empty():
+			continue
+		var atk_pos := Vector2(float(atk_u["x"]), float(atk_u["y"]))
+		var def_pos := Vector2(float(def_u["x"]), float(def_u["y"]))
+		var dir: Vector2 = (def_pos - atk_pos).normalized()
+		_cfg.map.presentation_positions[atk_id] = atk_pos + dir * 0.28
+		_cfg.map.queue_redraw()
+		await _wait_auto_ticks(1.5, tick_sec)
+		var screen_pt: Vector2 = _cfg.map.view.screen_at(def_pos + Vector2(0.5, 0.2))
+		if _cfg.floating_number != null:
+			_cfg.floating_number.set_px_scale(maxi(1, roundi(_cfg.map.view.zoom)))
+			if bool(strike.get("hit", false)):
+				_cfg.floating_number.spawn_damage(
+					int(strike.get("damage", 0)), screen_pt, bool(strike.get("critical", false))
+				)
+			else:
+				_cfg.floating_number.spawn_miss(screen_pt)
+		if bool(strike.get("hit", false)):
+			def_u["hp"] = int(strike.get("hpAfter", def_u["hp"]))
+			var heal_amt: int = int(strike.get("heal", 0))
+			if heal_amt > 0:
+				atk_u["hp"] = mini(int(atk_u["maxHp"]), int(atk_u["hp"]) + heal_amt)
+				if _cfg.floating_number != null:
+					var atk_pt: Vector2 = _cfg.map.view.screen_at(atk_pos + Vector2(0.5, 0.2))
+					_cfg.floating_number.spawn_heal(heal_amt, atk_pt)
+			_cfg.map.set_units(displayed)
+			_cfg.map_hud.present(Vector2i(int(def_u["x"]), int(def_u["y"])), def_u)
+		_cfg.map.presentation_positions.erase(atk_id)
+		_cfg.map.queue_redraw()
+		await _wait_auto_ticks(3.5, tick_sec)
+	_cfg.map.set_units(result.get("finalUnits", _battle.snapshot()["units"]))
 
 
 func _present_retirements(retirements: Array, pre_retirement_units: Array) -> void:
@@ -382,27 +476,40 @@ func _rebind_promotions(result: Dictionary) -> bool:
 func _run_single_automatic_turn(tick_seconds: float) -> bool:
 	var id: int = _battle.turns.automatic_actor()
 	var actor: Dictionary = _battle.unit(id)
-	_cfg.map.selected = Vector2i(int(actor["x"]), int(actor["y"]))
-	_cfg.map.view.focus_cell(_cfg.map.selected)
-	_cfg.map_hud.present(_cfg.map.selected, actor)
-	await _cfg.host.get_tree().create_timer(2.0 * tick_seconds).timeout
-	_cfg.map.set_movement_field(
-		_battle.movement_field(id), "enemy" if _battle.phase == Enums.Phase.ENEMY else "move"
-	)
-	await _cfg.host.get_tree().create_timer(4.0 * tick_seconds).timeout
+	var start_cell := Vector2i(int(actor["x"]), int(actor["y"]))
 	var began: Dictionary = _battle.turns.begin_automatic_action(id)
 	if not began["ok"]:
 		await _automatic_error(began)
 		return false
-	_cfg.map.set_units(_battle.snapshot()["units"])
-	_cfg.map.presentation_positions[id] = Vector2(began["path"][0])
-	_cfg.map.selected = began["path"][-1]
-	_cfg.map.preview_route(began["path"])
-	await _cfg.host.get_tree().create_timer(4.0 * tick_seconds).timeout
-	await _cfg.map.play_move(id, began["path"])
-	_cfg.map.presentation_positions.erase(id)
-	_cfg.map.set_movement_field({})
 	var plan: Dictionary = began["plan"]
+	var path: Array = began["path"]
+	var has_interaction: bool = (
+		plan.get("actionMode") in ["map_attack", "summon"]
+		or int(plan["attackTarget"]) >= 0
+		or int(plan["healTarget"]) >= 0
+	)
+	var moved: bool = path.size() > 1
+	_cfg.map.selected = start_cell
+	_cfg.map.view.focus_cell(_cfg.map.selected)
+	_cfg.map_hud.present(_cfg.map.selected, actor)
+	if has_interaction:
+		await _wait_auto_ticks(2.0, tick_seconds)
+		_cfg.map.set_movement_field(
+			_battle.movement_field(id), "enemy" if _battle.phase == Enums.Phase.ENEMY else "move"
+		)
+		await _wait_auto_ticks(3.0, tick_seconds)
+	elif moved:
+		await _wait_auto_ticks(1.0, tick_seconds)
+	_cfg.map.set_units(_battle.snapshot()["units"])
+	if moved:
+		_cfg.map.presentation_positions[id] = Vector2(path[0])
+		_cfg.map.selected = path[-1]
+		_cfg.map.preview_route(path)
+		if has_interaction:
+			await _wait_auto_ticks(2.0, tick_seconds)
+		await _cfg.map.play_move(id, path, _auto_speed_scale())
+		_cfg.map.presentation_positions.erase(id)
+	_cfg.map.set_movement_field({})
 	if plan.get("actionMode") == "map_attack":
 		return await _run_automatic_map_attack(id, plan, tick_seconds)
 	var target_id: int = int(plan["attackTarget"])
@@ -421,7 +528,7 @@ func _run_single_automatic_turn(tick_seconds: float) -> bool:
 		)
 		_cfg.map.selected = Vector2i(int(target["x"]), int(target["y"]))
 		_cfg.map.view.focus_cell(_cfg.map.selected)
-		await _cfg.host.get_tree().create_timer(10.0 * tick_seconds).timeout
+		await _wait_auto_ticks(8.0, tick_seconds)
 	_cfg.map.set_movement_field({})
 	var result: Dictionary
 	if int(plan["attackTarget"]) >= 0:
@@ -437,8 +544,33 @@ func _run_single_automatic_turn(tick_seconds: float) -> bool:
 		return false
 	await present_action_visuals(result)
 	if target_id >= 0:
-		await _cfg.host.get_tree().create_timer(6.0 * tick_seconds).timeout
+		await _wait_auto_ticks(5.0, tick_seconds)
 	return true
+
+
+func _auto_speed_scale() -> float:
+	var touch_held: bool = (
+		_cfg != null and _cfg.map != null and _cfg.map.visible and not _cfg.map.touches.is_empty()
+	)
+	if (
+		Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+		or Input.is_key_pressed(KEY_SPACE)
+		or touch_held
+	):
+		return 2.5
+	if _cfg.is_fast_enemy_turn.is_valid() and bool(_cfg.is_fast_enemy_turn.call()):
+		return 1.8
+	return 1.0
+
+
+func _wait_auto_ticks(ticks: float, tick_seconds: float) -> void:
+	var duration: float = maxf(0.01, ticks * tick_seconds / _auto_speed_scale())
+	await _cfg.host.get_tree().create_timer(duration).timeout
+
+
+func _notify_status_changed() -> void:
+	if _cfg.on_status_changed.is_valid():
+		_cfg.on_status_changed.call()
 
 
 func _run_automatic_map_attack(id: int, plan: Dictionary, tick_seconds: float) -> bool:
@@ -458,14 +590,14 @@ func _run_automatic_map_attack(id: int, plan: Dictionary, tick_seconds: float) -
 	_cfg.map.set_action_field(preview["rangeCells"], targets, "attack")
 	_cfg.map.set_affected_cells(preview["affectedCells"])
 	_cfg.map.action_hint = "敌军施法" if _battle.phase == Enums.Phase.ENEMY else "友军施法"
-	await _cfg.host.get_tree().create_timer(10.0 * tick_seconds).timeout
+	await _wait_auto_ticks(10.0, tick_seconds)
 	_cfg.map.set_movement_field({})
 	var cast: Dictionary = _battle.combat.cast_map(id, plan["mapItem"], int(plan["mapPrimary"]))
 	if not cast["ok"]:
 		await _automatic_error(cast)
 		return false
 	await present_action_visuals(cast)
-	await _cfg.host.get_tree().create_timer(6.0 * tick_seconds).timeout
+	await _wait_auto_ticks(6.0, tick_seconds)
 	return true
 
 

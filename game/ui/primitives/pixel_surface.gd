@@ -1,11 +1,11 @@
-# 五层金属/石板/羊皮纸像素边框面板原语。
-# 支持 window / card / header / inset / parchment / danger 六种变体、12 阶像素竖向渐变与四角雕花饰件，
-# 所有边框厚度严格按整数 px_scale 渲染，消除亚像素糊边与粗细失调。
+# 精简双层暗石板/金属像素边框面板原语。
+# 支持 window / card / header / inset / parchment / danger 六种变体与平滑暗石板渐变，
+# 边框收敛为 2px（1px 外暗边 + 1px 内金属细线），全面去重黄框与冗余角饰。
 extends Control
 
 const PixelTokens = preload("res://ui/pixel_tokens.gd")
-const GRADIENT_STEPS: int = 12
-const BORDER_LAYERS: int = 5
+const GRADIENT_STEPS: int = 8
+const BORDER_LAYERS: int = 2
 const OMIT_TOP: int = 1
 const OMIT_BOTTOM: int = 2
 const OMIT_LEFT: int = 4
@@ -72,9 +72,9 @@ func set_border_omit_mask(mask: int) -> void:
 	queue_redraw()
 
 
-# 返回扣除 5 层整数像素边框后的内部可用内容区域。
+# 返回扣除 2px 精简像素边框后的内部可用内容区域。
 func content_rect() -> Rect2:
-	var border: float = float(BORDER_LAYERS * px_scale)
+	var border: float = float(BORDER_LAYERS)
 	var left: float = 0.0 if (border_omit_mask & OMIT_LEFT) != 0 else border
 	var top: float = 0.0 if (border_omit_mask & OMIT_TOP) != 0 else border
 	var right: float = 0.0 if (border_omit_mask & OMIT_RIGHT) != 0 else border
@@ -85,14 +85,14 @@ func content_rect() -> Rect2:
 	)
 
 
-# 在任意 CanvasItem 上按统一五层像素边框与 12 阶渐变规范绘制表面（供弹窗、横幅与浮层直接复用）。
+# 在任意 CanvasItem 上按统一双层细边与暗石板底色绘制表面（供弹窗、横幅与浮层直接复用）。
 static func draw_surface(
 	canvas: CanvasItem,
 	rect: Rect2,
 	surface_variant: String = "window",
 	scale: int = 3,
-	assets: RefCounted = null,
-	corners: bool = false,
+	_assets: RefCounted = null,
+	_corners: bool = false,
 	shadow: bool = false,
 	omit_mask: int = 0
 ) -> void:
@@ -100,16 +100,16 @@ static func draw_surface(
 		return
 	var u: int = maxi(1, scale)
 	if shadow:
-		var offset := Vector2(2 * u, 2 * u)
+		var offset := Vector2(mini(4, 2 * u), mini(4, 2 * u))
 		canvas.draw_rect(Rect2(rect.position + offset, rect.size), PixelTokens.PANEL_SHADOW)
 	var colors: Array[Color] = _palette_for_variant(surface_variant)
 	var top_col: Color = colors[0]
 	var bottom_col: Color = colors[1]
 	canvas.draw_rect(rect, bottom_col)
-	var top_inset: float = 0.0 if (omit_mask & OMIT_TOP) != 0 else float(BORDER_LAYERS * u)
-	var bottom_inset: float = 0.0 if (omit_mask & OMIT_BOTTOM) != 0 else float(BORDER_LAYERS * u)
+	var top_inset: float = 0.0 if (omit_mask & OMIT_TOP) != 0 else float(BORDER_LAYERS)
+	var bottom_inset: float = 0.0 if (omit_mask & OMIT_BOTTOM) != 0 else float(BORDER_LAYERS)
 	var inner_h: float = maxf(0.0, rect.size.y - top_inset - bottom_inset)
-	if inner_h > 0.0:
+	if inner_h > 0.0 and top_col != bottom_col:
 		var steps: int = mini(GRADIENT_STEPS, maxi(1, floori(inner_h / float(u))))
 		var band_h: float = inner_h / float(steps)
 		for idx: int in range(steps):
@@ -126,9 +126,12 @@ static func draw_surface(
 			)
 	var layers: Array[Color] = _border_layers_for_variant(surface_variant)
 	for layer_idx: int in range(BORDER_LAYERS):
-		_draw_layer_ring(canvas, rect, layer_idx, u, layers[layer_idx], omit_mask)
-	if corners:
-		_draw_corners(canvas, rect, u, assets)
+		_draw_layer_ring(canvas, rect, layer_idx, 1, layers[layer_idx], omit_mask)
+	if surface_variant == "danger" and (omit_mask & OMIT_TOP) == 0:
+		canvas.draw_rect(
+			Rect2(rect.position.x + 1.0, rect.position.y + 1.0, maxf(0.0, rect.size.x - 2.0), 2.0),
+			PixelTokens.FACTION_ENEMY
+		)
 
 
 func _draw() -> void:
@@ -147,45 +150,27 @@ func _draw() -> void:
 static func _palette_for_variant(surface_variant: String) -> Array[Color]:
 	match surface_variant:
 		"card":
-			return [PixelTokens.BG_ELEVATED, PixelTokens.BG_SURFACE]
+			return [PixelTokens.BG_SURFACE, PixelTokens.BG_HEADER]
 		"header":
-			return [PixelTokens.BG_HEADER, PixelTokens.TONE_NOTICE_BOTTOM]
+			return [PixelTokens.BG_HEADER, PixelTokens.BG_SURFACE]
 		"inset":
-			return [PixelTokens.BG_DEEP, PixelTokens.BG_SURFACE]
+			return [PixelTokens.BG_DEEP, PixelTokens.BG_HEADER]
 		"parchment":
 			return [PixelTokens.TONE_NARRATION_TOP, PixelTokens.TONE_NARRATION_BOTTOM]
 		"danger":
-			return [PixelTokens.TONE_ENEMY_TOP, PixelTokens.TONE_ENEMY_BOTTOM]
+			return [PixelTokens.BG_HEADER, PixelTokens.BG_SURFACE]
 		_:
-			return [PixelTokens.TONE_ALLY_TOP, PixelTokens.TONE_ALLY_BOTTOM]
+			return [PixelTokens.BG_HEADER, PixelTokens.BG_SURFACE]
 
 
 static func _border_layers_for_variant(surface_variant: String) -> Array[Color]:
 	match surface_variant:
 		"inset":
-			return [
-				PixelTokens.BORDER_OUTER,
-				PixelTokens.BG_DEEP,
-				PixelTokens.BORDER_METAL,
-				PixelTokens.BORDER_HIGHLIGHT,
-				PixelTokens.BORDER_OUTER,
-			]
-		"header", "parchment", "danger":
-			return [
-				PixelTokens.BORDER_OUTER,
-				PixelTokens.TEXT_FOCUS,
-				PixelTokens.BORDER_GOLD,
-				PixelTokens.BORDER_GOLD.darkened(0.22),
-				PixelTokens.BORDER_OUTER,
-			]
+			return [PixelTokens.BORDER_OUTER, PixelTokens.BG_DEEP]
+		"danger":
+			return [PixelTokens.BORDER_OUTER, PixelTokens.FACTION_ENEMY]
 		_:
-			return [
-				PixelTokens.BORDER_OUTER,
-				PixelTokens.BORDER_HIGHLIGHT,
-				PixelTokens.BORDER_METAL,
-				PixelTokens.BORDER_HIGHLIGHT.lerp(PixelTokens.BORDER_METAL, 0.35),
-				PixelTokens.BORDER_OUTER,
-			]
+			return [PixelTokens.BORDER_OUTER, PixelTokens.BORDER_METAL]
 
 
 static func _draw_layer_ring(

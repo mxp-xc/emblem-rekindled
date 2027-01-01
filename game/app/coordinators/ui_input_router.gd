@@ -46,10 +46,12 @@ class Config:
 	var on_unit_menu_back: Callable
 	# () -> void：取消当前单位选中态
 	var on_cancel_selection: Callable
-	# () -> void：打开选中单位详情快捷键
-	var on_unit_info_shortcut: Callable
 	# () -> void：对当前已选中单位按确认键打开指令菜单
 	var on_confirm_selected_unit: Callable
+	# () -> void：循环聚焦下一个未行动我方单位（Tab）
+	var on_cycle_ready_unit: Callable
+	# () -> void：切换敌方危险区显示（E）
+	var on_toggle_danger_zone: Callable
 
 
 var _cfg: Config
@@ -143,6 +145,16 @@ func handle_input(event: InputEvent) -> void:
 		if _wheel_selection(dir, event.factor, event.position):
 			_cfg.host.get_viewport().set_input_as_handled()
 		return
+	if (
+		event is InputEventMouseButton
+		and event.pressed
+		and not event.is_echo()
+		and event.button_index == MOUSE_BUTTON_RIGHT
+		and active_target() != null
+	):
+		handle_back()
+		_cfg.host.get_viewport().set_input_as_handled()
+		return
 	if event.is_action_pressed("ui_cancel") and not event.is_echo():
 		if OS.get_name() == "Android":
 			handle_system_back()
@@ -173,13 +185,13 @@ func handle_back() -> void:
 			_cfg.on_close_menu.call()
 		return
 	if owner == _cfg.opening_commander:
-		_cfg.opening_commander.commit()
+		_cfg.opening_commander.go_back()
 		return
 	if owner == _cfg.unit_panel:
 		_cfg.on_unit_menu_back.call()
 		return
 	if owner != null:
-		if owner != _cfg.battle_view and owner.has_method("go_back"):
+		if owner.has_method("go_back"):
 			owner.go_back()
 		return
 	if bool(_cfg.is_busy.call()):
@@ -215,7 +227,7 @@ func _handle_key(event: InputEventKey) -> void:
 	if event.pressed:
 		_wheel_owner = null
 	var owner: Control = active_target()
-	if owner != null and owner != _cfg.battle_view and owner.has_method("handle_key"):
+	if owner != null and owner.has_method("handle_key"):
 		if owner.handle_key(event):
 			_cfg.host.get_viewport().set_input_as_handled()
 			return
@@ -223,29 +235,25 @@ func _handle_key(event: InputEventKey) -> void:
 	if (
 		owner == null
 		and not busy
-		and bool(_cfg.has_selected_unit.call())
+		and bool(_cfg.is_battlefield_active.call())
 		and event.pressed
 		and not event.echo
-		and event.keycode in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER]
 	):
-		_cfg.on_confirm_selected_unit.call()
-		_cfg.host.get_viewport().set_input_as_handled()
-		return
-	if (
-		(owner == null or owner == _cfg.unit_panel)
-		and not busy
-		and bool(_cfg.has_selected_unit.call())
-		and event.pressed
-		and not event.echo
-		and (
-			event.unicode == 35
-			or event.keycode == KEY_NUMBERSIGN
-			or (event.keycode == KEY_3 and event.shift_pressed)
-		)
-	):
-		_cfg.on_unit_info_shortcut.call()
-		_cfg.host.get_viewport().set_input_as_handled()
-		return
+		if event.keycode == KEY_TAB and _cfg.on_cycle_ready_unit.is_valid():
+			_cfg.on_cycle_ready_unit.call()
+			_cfg.host.get_viewport().set_input_as_handled()
+			return
+		if event.keycode == KEY_E and _cfg.on_toggle_danger_zone.is_valid():
+			_cfg.on_toggle_danger_zone.call()
+			_cfg.host.get_viewport().set_input_as_handled()
+			return
+		if (
+			bool(_cfg.has_selected_unit.call())
+			and event.keycode in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER]
+		):
+			_cfg.on_confirm_selected_unit.call()
+			_cfg.host.get_viewport().set_input_as_handled()
+			return
 	var focused: Control = _cfg.host.get_viewport().gui_get_focus_owner()
 	if (
 		(owner == null and busy)

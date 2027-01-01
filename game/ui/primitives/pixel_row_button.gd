@@ -25,7 +25,7 @@ var _finger_shifted: bool = false
 
 
 func _init() -> void:
-	custom_minimum_size = Vector2(float(48 * px_scale), PixelTokens.MIN_TOUCH_PX)
+	custom_minimum_size = Vector2(float(48 * px_scale), maxf(52.0, float(18 * px_scale)))
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	focus_mode = Control.FOCUS_ALL
 	clip_text = true
@@ -78,7 +78,7 @@ func set_px_scale(scale: int) -> void:
 	if px_scale == clamped:
 		return
 	px_scale = clamped
-	custom_minimum_size.y = maxf(PixelTokens.MIN_TOUCH_PX, float(16 * px_scale))
+	custom_minimum_size.y = maxf(52.0, float(18 * px_scale))
 	queue_redraw()
 
 
@@ -120,11 +120,9 @@ func set_value(right_value: String, color: Color = PixelTokens.TEXT_GOLD) -> voi
 
 
 func _sync_pulse_clock() -> void:
-	var should_pulse: bool = has_focus() and is_visible_in_tree() and not disabled
-	if not should_pulse:
-		_pulse_elapsed = 0.0
-		_finger_shifted = false
-	set_process(should_pulse)
+	_pulse_elapsed = 0.0
+	_finger_shifted = false
+	set_process(false)
 	queue_redraw()
 
 
@@ -134,36 +132,28 @@ func _draw() -> void:
 	var focused: bool = has_focus() and not disabled
 	var hovered: bool = is_hovered() and not disabled
 	var sink := Vector2(0.0, PRESS_SINK_PX if pressing else 0.0)
-	var bg: Color = PixelTokens.BG_ELEVATED
-	var border: Color = PixelTokens.BORDER_METAL
-	var border_w: int = maxi(1, u / 2)
+	var active: bool = focused or hovered or pressing or locked
+	var bg: Color = Color(PixelTokens.BG_ELEVATED, 0.28)
+	var accent: Color = PixelTokens.TRANSPARENT
 	if disabled:
-		bg = PixelTokens.BG_SURFACE
-		border = PixelTokens.BORDER_OUTER
+		bg = Color(PixelTokens.BG_SURFACE, 0.2)
 	elif pressing:
 		bg = PixelTokens.ROW_PRESSED
-		border = PixelTokens.BORDER_GOLD
+		accent = PixelTokens.BORDER_GOLD
 	elif locked:
 		bg = PixelTokens.ROW_LOCKED
-		border = PixelTokens.BORDER_GOLD
-		border_w = maxi(2, u - 1)
+		accent = PixelTokens.BORDER_GOLD
 	elif focused:
 		bg = PixelTokens.ROW_SELECTED
-		border = PixelTokens.BORDER_GOLD
-		border_w = maxi(2, u - 1)
+		accent = PixelTokens.BORDER_GOLD
 	elif hovered:
 		bg = PixelTokens.ROW_HOVER
-		border = PixelTokens.BORDER_HIGHLIGHT
-	_draw_row_box(Rect2(Vector2.ZERO, size), bg, border, border_w, focused and not pressing)
+		accent = PixelTokens.BORDER_HIGHLIGHT
+	_draw_row_box(Rect2(Vector2.ZERO, size), bg, accent, active)
 	var font: Font = FONT
 	var body_size: int = PixelTokens.font_size("body", u)
 	var num_size: int = PixelTokens.font_size("number", u)
-	var left_x: float = float(4 * u)
-	if focused:
-		_draw_finger(
-			Vector2(float(2 * u) + (float(2 * u) if _finger_shifted else 0.0), 0.0) + sink, u
-		)
-		left_x = float(16 * u)
+	var left_x: float = maxf(12.0, float(5 * u))
 	if row_icon != null or reserve_icon_slot:
 		var slot_px: float = float(16 * u)
 		if row_icon != null:
@@ -240,20 +230,16 @@ func _draw() -> void:
 		)
 
 
-func _draw_row_box(
-	rect: Rect2, bg: Color, border: Color, border_w: int, show_top_sheen: bool
-) -> void:
-	draw_rect(rect, PixelTokens.BORDER_OUTER)
-	var inner: Rect2 = rect.grow(-1.0)
-	draw_rect(inner, border)
-	var fill_rect: Rect2 = inner.grow(-float(border_w))
-	if fill_rect.has_area():
-		draw_rect(fill_rect, bg)
-		if show_top_sheen:
-			draw_rect(
-				Rect2(fill_rect.position, Vector2(fill_rect.size.x, 1.0)),
-				PixelTokens.BORDER_HIGHLIGHT
-			)
+func _draw_row_box(rect: Rect2, bg: Color, accent: Color, active: bool) -> void:
+	draw_rect(rect, bg)
+	if active:
+		draw_rect(rect, Color(PixelTokens.BORDER_METAL, 0.55), false, 1.0)
+		draw_rect(Rect2(rect.position, Vector2(3.0, rect.size.y)), accent)
+	else:
+		draw_rect(
+			Rect2(rect.position.x + 8.0, rect.end.y - 1.0, maxf(0.0, rect.size.x - 16.0), 1.0),
+			Color(PixelTokens.BORDER_METAL, 0.22)
+		)
 
 
 func _draw_finger(offset: Vector2, u: int) -> void:

@@ -36,7 +36,13 @@ var _commander_configuration: Dictionary = {}
 var _elapsed: float = 0.0
 var _tick_seconds: float = 0.065
 var _route_panel: PanelContainer
+var _log_panel: PanelContainer
+var _log_label: Label
+var _dialogue_log: Array[String] = []
+var _skip_dialogue: bool = false
 var _softkeys: Control
+var _log_btn: Button
+var _skip_btn: Button
 var _world_scene: RefCounted = WorldCutsceneBackdrop.new()
 var _opaque_backdrop: bool = false
 var _arrival_queue_updates_remaining: int = 0
@@ -89,11 +95,14 @@ func setup(
 	_softkeys = PixelSoftkeyBar.new()
 	_softkeys.bind_assets(_assets)
 	_softkeys.configure_primary("继续", true, true)
+	_softkeys.configure_secondary("记录", false, false)
 	_softkeys.configure_back("返回", false, false)
 	_softkeys.primary_pressed.connect(advance)
-	_softkeys.back_pressed.connect(go_back)
+	_softkeys.secondary_pressed.connect(_toggle_log)
+	_softkeys.back_pressed.connect(_on_softkey_back)
 	add_child(_softkeys)
 	_softkeys.hide()
+	_build_log_panel()
 	gui_input.connect(_handle_touch)
 	resized.connect(_layout)
 	set_process(false)
@@ -117,6 +126,10 @@ func play(
 ) -> void:
 	_commander_configuration = commander_configuration
 	_opaque_backdrop = opaque_backdrop
+	_dialogue_log.clear()
+	_skip_dialogue = false
+	if _log_panel != null:
+		_log_panel.hide()
 	choices.hide()
 	_route_panel.hide()
 	_softkeys.hide()
@@ -127,10 +140,15 @@ func play(
 	set_process(true)
 	queue_redraw()
 	for step: Dictionary in sequence:
+		if str(step.get("kind", "")) in ["routeChoice", "commanderSetup", "objective", "notice"]:
+			_skip_dialogue = false
 		await _step(step)
 		var wait_ticks: int = int(step.get("sourceWaitTicksAfter", 0))
-		if wait_ticks > 0:
+		if wait_ticks > 0 and not _skip_dialogue:
 			await get_tree().create_timer(wait_ticks * _tick_seconds).timeout
+	_skip_dialogue = false
+	if _log_panel != null:
+		_log_panel.hide()
 	current_text_index = -1
 	_world_scene.clear()
 	_opaque_backdrop = false
@@ -210,6 +228,9 @@ func set_battle_area(area: Rect2, safe_area: Rect2 = Rect2()) -> void:
 
 # 推进当前正在播放的序章、对话或确认当前聚焦的分支选项。
 func advance() -> void:
+	if _log_panel != null and _log_panel.visible:
+		_log_panel.hide()
+		return
 	if prologue.visible:
 		prologue.skip()
 	elif dialogue.visible:
@@ -220,6 +241,9 @@ func advance() -> void:
 
 # 返回/跳过当前过场步骤。
 func go_back() -> void:
+	if _log_panel != null and _log_panel.visible:
+		_log_panel.hide()
+		return
 	if prologue.visible:
 		prologue.skip()
 	elif dialogue.visible and (not dialogue.notice_mode or _opaque_backdrop):
@@ -230,6 +254,9 @@ func go_back() -> void:
 func handle_key(event: InputEventKey) -> bool:
 	if not event.pressed or event.echo:
 		return false
+	if _log_panel != null and _log_panel.visible and event.keycode in [KEY_UP, KEY_DOWN]:
+		handle_wheel(-1 if event.keycode == KEY_UP else 1)
+		return true
 	if choices.visible and event.keycode in [KEY_UP, KEY_DOWN]:
 		handle_wheel(-1 if event.keycode == KEY_UP else 1)
 		return true
@@ -243,8 +270,17 @@ func handle_key(event: InputEventKey) -> bool:
 	return false
 
 
-# 滚轮步进路线分支选项。
+# 滚轮步进路线分支选项或滚动剧情对白记录浮层。
 func handle_wheel(direction: int) -> void:
+	if _log_panel != null and _log_panel.visible:
+		var scroll: ScrollContainer = null
+		for child: Node in _log_panel.get_children():
+			if child is ScrollContainer:
+				scroll = child
+				break
+		if scroll != null:
+			scroll.scroll_vertical = maxi(0, scroll.scroll_vertical + direction * 48)
+		return
 	if choices.visible:
 		NavigableView.step_buttons(choices.get_children(), direction)
 
@@ -491,40 +527,106 @@ func _speak(
 	line: Dictionary, heading: String = "", tone: String = "ally", portrait_right: bool = false
 ) -> void:
 	var speaker_id: Variant = line.get("speakerId")
+	var speaker: Dictionary = (
+		data["story"]["speakers"].get(str(int(speaker_id)), {}) if speaker_id != null else {}
+	)
+	var speaker_name: String = str(speaker.get("name", heading))
+	var line_text: String = str(line["text"])
+	_dialogue_log.append(
+		("%s：%s" % [speaker_name, line_text]) if not speaker_name.is_empty() else line_text
+	)
+	if _skip_dialogue:
+		return
 	if not _world_scene.active and speaker_id != null:
 		var pos: Variant = _unit_position(int(speaker_id))
 		if pos != null:
 			await _focus_battle(Vector2i(pos))
 	current_text_index = int(line.get("sourceTextIndex", -1))
-	var speaker: Dictionary = (
-		data["story"]["speakers"].get(str(int(speaker_id)), {}) if speaker_id != null else {}
-	)
 	var portrait_id: Variant = speaker.get("portraitId", line.get("portraitId"))
 	var face: Texture2D = (
 		_assets.story_image("portraits_%02d" % int(portrait_id)) if portrait_id != null else null
 	)
 	_elapsed = 0.0
+	_softkeys.hide()
+	if _log_btn != null:
+		_log_btn.visible = not _dialogue_log.is_empty()
+		_skip_btn.show()
 	_layout()
 	dialogue.present(
-		str(line["text"]),
+		line_text,
 		face,
-		str(speaker.get("name", heading)),
+		speaker_name,
 		"enemy" if int(speaker.get("faction", 0)) == Enums.Faction.ENEMY else tone,
 		portrait_right
 	)
 	await dialogue.completed
+	if _log_panel != null:
+		_log_panel.hide()
+	if _log_btn != null:
+		_log_btn.hide()
+		_skip_btn.hide()
 	dialogue.hide()
+
+
+func _build_log_panel() -> void:
+	_log_btn = _make_dialogue_pill("DialogueLogBtn", "记录", _toggle_log)
+	_skip_btn = _make_dialogue_pill("DialogueSkipBtn", "跳过", _on_skip_pressed)
+	_log_panel = PanelContainer.new()
+	_log_panel.name = "DialogueLogPanel"
+	_log_panel.add_theme_stylebox_override("panel", PixelTheme.empty_box(12.0, 10.0))
+	var surface := PixelSurface.new()
+	surface.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	surface.set_variant("window")
+	surface.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	surface.bind_assets(_assets)
+	_log_panel.add_child(surface)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_log_panel.add_child(scroll)
+	_log_label = Label.new()
+	_log_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_log_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_log_label.add_theme_color_override("font_color", PixelTokens.TEXT_PRIMARY)
+	_log_label.add_theme_color_override("font_shadow_color", PixelTokens.TEXT_SHADOW)
+	scroll.add_child(_log_label)
+	add_child(_log_panel)
+	_log_panel.hide()
+
+
+func _toggle_log() -> void:
+	if _log_panel == null or not dialogue.visible:
+		return
+	if _log_panel.visible:
+		_log_panel.hide()
+		return
+	_log_label.text = "\n\n".join(_dialogue_log)
+	_log_panel.show()
+	_layout()
+
+
+func _on_skip_pressed() -> void:
+	if _log_panel != null and _log_panel.visible:
+		_log_panel.hide()
+		return
+	if dialogue.visible and not dialogue.notice_mode:
+		_skip_dialogue = true
+		dialogue.reading = false
+		dialogue.completed.emit()
+		return
+	go_back()
+
+
+func _on_softkey_back() -> void:
+	_on_skip_pressed()
 
 
 func _notice(line: Dictionary, heading: String = "", duration_units: int = -1) -> void:
 	current_text_index = int(line.get("sourceTextIndex", -1))
 	_elapsed = 0.0
 	dialogue.present_notice(str(line["text"]), heading, duration_units)
-	_softkeys.configure_primary("继续", duration_units < 0, true)
-	_softkeys.visible = duration_units < 0
+	_softkeys.hide()
 	_layout()
 	await dialogue.completed
-	_softkeys.hide()
 	dialogue.hide()
 
 
@@ -544,8 +646,7 @@ func _choose(options: Array) -> int:
 		choices.add_child(btn)
 	choices.show()
 	_route_panel.show()
-	_softkeys.configure_primary("确认", true, true)
-	_softkeys.show()
+	_softkeys.hide()
 	_layout()
 	NavigableView.grab_first_enabled(choices.get_children())
 	var result: int = await choice_selected
@@ -588,7 +689,58 @@ func _layout() -> void:
 	var panel_w: float = minf(controls.size.x - 32.0, maxf(240.0, float(132 * _px_scale)))
 	_route_panel.size = Vector2(panel_w, _route_panel.get_combined_minimum_size().y)
 	_route_panel.position = controls.get_center() - _route_panel.size * 0.5
+	if _log_btn != null:
+		var fsz: int = PixelTokens.font_size("body", _px_scale)
+		var pill_h: float = maxf(52.0, float(18 * _px_scale))
+		var pad_x: float = maxf(12.0, float(5 * _px_scale))
+		var top_y: float = controls.position.y + float(5 * _px_scale)
+		_log_btn.add_theme_font_size_override("font_size", fsz)
+		_skip_btn.add_theme_font_size_override("font_size", fsz)
+		var log_w: float = maxf(
+			92.0, PixelTheme.FONT.get_string_size(_log_btn.text, 0, -1, fsz).x + 32.0
+		)
+		var skip_w: float = maxf(
+			92.0, PixelTheme.FONT.get_string_size(_skip_btn.text, 0, -1, fsz).x + 32.0
+		)
+		_log_btn.position = Vector2(controls.position.x + pad_x, top_y)
+		_log_btn.size = Vector2(log_w, pill_h)
+		_skip_btn.position = Vector2(controls.end.x - skip_w - pad_x, top_y)
+		_skip_btn.size = Vector2(skip_w, pill_h)
+	if _log_panel != null and _log_panel.visible:
+		_log_label.add_theme_font_size_override("font_size", PixelTokens.font_size("body", _px_scale))
+		var pad := float(8 * _px_scale)
+		var pill_h: float = maxf(52.0, float(18 * _px_scale))
+		var top_off: float = float(8 * _px_scale) + pill_h
+		var panel_h: float = maxf(120.0, controls.size.y * 0.52)
+		_log_panel.position = Vector2(controls.position.x + pad, controls.position.y + top_off)
+		_log_panel.size = Vector2(maxf(120.0, controls.size.x - pad * 2.0), panel_h)
 	queue_redraw()
+
+
+func _make_dialogue_pill(btn_name: String, label_text: String, handler: Callable) -> Button:
+	var btn := Button.new()
+	btn.name = btn_name
+	btn.text = label_text
+	btn.focus_mode = Control.FOCUS_NONE
+	var box := StyleBoxFlat.new()
+	box.bg_color = Color(PixelTokens.BG_HEADER, 0.88)
+	box.border_color = PixelTokens.BORDER_METAL
+	box.set_border_width_all(1)
+	box.set_corner_radius_all(0)
+	box.anti_aliasing = false
+	var hov: StyleBoxFlat = box.duplicate()
+	hov.bg_color = PixelTokens.ROW_HOVER
+	hov.border_color = PixelTokens.BORDER_HIGHLIGHT
+	btn.add_theme_stylebox_override("normal", box)
+	btn.add_theme_stylebox_override("hover", hov)
+	btn.add_theme_stylebox_override("pressed", hov)
+	btn.add_theme_stylebox_override("focus", hov)
+	btn.add_theme_color_override("font_color", PixelTokens.TEXT_PRIMARY)
+	btn.add_theme_color_override("font_hover_color", PixelTokens.TEXT_FOCUS)
+	btn.pressed.connect(handler)
+	add_child(btn)
+	btn.hide()
+	return btn
 
 
 func _draw() -> void:

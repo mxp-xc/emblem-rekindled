@@ -205,13 +205,13 @@ func _test_battle_rebind_idempotency(t: RefCounted, app: Control, progress: Dict
 	t.expect(app.map.visible, "进入战场后棋盘自动恢复可见")
 	t.expect(app.map.visible_units().size() > 0, "棋盘正确挂载 m1 存活单位列表")
 
-	# 回归校验：全屏指挥官配置页与过场不透明态切换均须自动遮挡底层棋盘
+	# 回归校验：底部指挥官军令抽屉打开时底层棋盘保持可见以展示战旗联结
 	app.opening_commander.show()
 	await process_frame
-	t.expect(not app.map.visible, "全屏指挥官配置页打开时底层棋盘自动遮挡隐藏")
+	t.expect(app.map.visible, "底部指挥官军令抽屉打开时底层棋盘保持可见")
 	app.opening_commander.hide()
 	await process_frame
-	t.expect(app.map.visible, "关闭指挥官配置页后底层棋盘恢复可见")
+	t.expect(app.map.visible, "关闭指挥官军令抽屉后底层棋盘维持可见")
 
 	app.cutscene_player.show()
 	app.cutscene_player.prologue.show()

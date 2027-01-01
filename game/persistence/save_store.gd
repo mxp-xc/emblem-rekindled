@@ -23,6 +23,39 @@ func has_save() -> bool:
 	return FileAccess.file_exists(path)
 
 
+# 计算独立自动中断续玩槽路径（与手动保存进度与 4 个档槽隔离，绝不覆盖用户手动进度）。
+func suspend_path() -> String:
+	var extension: String = path.get_extension()
+	return path.get_basename() + "_suspend" + ("." + extension if extension else "")
+
+
+# 检查独立中断续玩槽是否存在。
+func has_suspend() -> bool:
+	return FileAccess.file_exists(suspend_path())
+
+
+# 静默写入独立中断续玩槽（仅在战局处于可保存稳定态时生效，不触碰手动进度文件）。
+func write_suspend(
+	battle: RefCounted, battle_name: String = "", elapsed_minutes: int = -1
+) -> Dictionary:
+	var encoded: Dictionary = encode_battle(battle, battle_name, elapsed_minutes)
+	if not encoded["ok"]:
+		return encoded
+	return AtomicJson.write_json(suspend_path(), encoded["record"], "中断续玩")
+
+
+# 读取独立中断续玩槽的原始已验信封。
+func read_suspend_raw() -> Dictionary:
+	return _read_envelope(suspend_path())
+
+
+# 清理独立中断续玩槽（关卡结算后调用，不影响任何手动存档）。
+func clear_suspend() -> void:
+	var target: String = suspend_path()
+	if FileAccess.file_exists(target):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(target))
+
+
 # 计算指定槽位（0..3）的持久化路径。
 func slot_path(slot: int) -> String:
 	var extension: String = path.get_extension()

@@ -3,17 +3,14 @@
 # PixelHpBar 三段平滑血条与共享 UiAssets 贴图缓存，消除旧 mapTexture / terrain 矩阵依赖与字号层级倒置。
 extends Control
 
+signal danger_zone_pressed
+
 const Constants = preload("res://core/domain_constants.gd")
 const DomainEnums = preload("res://core/domain_enums.gd")
 const PixelHpBar = preload("res://ui/primitives/pixel_hp_bar.gd")
-const PixelSurface = preload("res://ui/primitives/pixel_surface.gd")
 const PixelTheme = preload("res://ui/pixel_theme.gd")
 const PixelTokens = preload("res://ui/pixel_tokens.gd")
 const UiAssets = preload("res://ui/ui_assets.gd")
-
-const TOP_BORDER_ONLY_MASK: int = (
-	PixelSurface.OMIT_BOTTOM | PixelSurface.OMIT_LEFT | PixelSurface.OMIT_RIGHT
-)
 
 var cell: Vector2i = Vector2i(-1, -1)
 var actor: Dictionary = {}
@@ -28,6 +25,10 @@ var _tileset_tile_size: int = Constants.TILE_PIXELS
 var _tileset_columns: int = 16
 var _name: Label = null
 var _hp_bar: Control = null
+var _danger_button: Button = null
+var _danger_rect: Rect2 = Rect2()
+var _danger_active: bool = false
+var _show_danger: bool = false
 var _place_name: String = ""
 var _last_actor_id: int = -1
 
@@ -54,6 +55,24 @@ func setup(data: Dictionary, place_name: String = "", shared_assets: RefCounted 
 		_hp_bar.name = "HpBar"
 		_hp_bar.hide()
 		add_child(_hp_bar)
+		_danger_button = Button.new()
+		_danger_button.name = "DangerToggleButton"
+		_danger_button.text = "警戒区"
+		_danger_button.focus_mode = Control.FOCUS_NONE
+		_danger_button.flat = true
+		_danger_button.mouse_filter = Control.MOUSE_FILTER_STOP
+		for st: String in ["normal", "hover", "pressed", "focus"]:
+			_danger_button.add_theme_stylebox_override(st, PixelTheme.empty_box(6.0, 2.0))
+		_danger_button.add_theme_color_override("font_hover_color", PixelTokens.TEXT_FOCUS)
+		_danger_button.add_theme_color_override("font_pressed_color", PixelTokens.TEXT_GOLD)
+		_danger_button.add_theme_color_override("font_shadow_color", PixelTokens.TEXT_SHADOW)
+		_danger_button.pressed.connect(func() -> void: danger_zone_pressed.emit())
+		_danger_button.mouse_entered.connect(queue_redraw)
+		_danger_button.mouse_exited.connect(queue_redraw)
+		_danger_button.button_down.connect(queue_redraw)
+		_danger_button.button_up.connect(queue_redraw)
+		_danger_button.hide()
+		add_child(_danger_button)
 		resized.connect(_layout)
 	_last_actor_id = -1
 	if not place_name.is_empty():
@@ -111,12 +130,46 @@ func present_place(place_name: String) -> void:
 	queue_redraw()
 
 
+# 同步底部右侧敌方警戒区开关状态与可见性。
+func set_danger_active(active: bool, show_toggle: bool) -> void:
+	_danger_active = active
+	_show_danger = show_toggle and _place_name.is_empty()
+	if _danger_button != null:
+		_danger_button.visible = _show_danger
+		_danger_button.add_theme_color_override(
+			"font_color", PixelTokens.TEXT_FOCUS if _danger_active else PixelTokens.TEXT_SECONDARY
+		)
+	_layout()
+	queue_redraw()
+
+
 func _layout() -> void:
 	if _name == null or _hp_bar == null or size.y <= 0.0:
 		return
 	var factor: float = maxf(1.0, size.y / 45.0)
 	var u: int = maxi(1, roundi(factor))
 	_hp_bar.set_px_scale(u)
+	var danger_reserve: float = 12.0
+	if _danger_button != null:
+		var show_btn: bool = _show_danger and _place_name.is_empty()
+		_danger_button.visible = show_btn
+		if show_btn:
+			var d_fsz: int = PixelTokens.font_size("body", u)
+			_danger_button.add_theme_font_size_override("font_size", d_fsz)
+			var txt_w: float = PixelTheme.FONT.get_string_size("警戒区", 0, -1, d_fsz).x
+			var btn_w: float = clampf(txt_w + 26.0, 88.0, 112.0)
+			var btn_h: float = clampf(size.y * 0.58, 36.0, 44.0)
+			var pad_r: float = maxf(10.0, float(5 * u))
+			_danger_rect = Rect2(
+				Vector2(size.x - pad_r - btn_w, floorf((size.y - btn_h) * 0.5)),
+				Vector2(btn_w, btn_h)
+			)
+			_danger_button.position = Vector2(_danger_rect.position.x, 0.0)
+			_danger_button.size = Vector2(_danger_rect.size.x, size.y)
+			_danger_button.alignment = HORIZONTAL_ALIGNMENT_CENTER
+			danger_reserve = btn_w + pad_r + 12.0
+		else:
+			_danger_rect = Rect2()
 	if not _place_name.is_empty():
 		var place_sz: int = PixelTokens.font_size("heading", u)
 		_name.add_theme_font_size_override("font_size", place_sz)
@@ -129,13 +182,9 @@ func _layout() -> void:
 		_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		_name.reset_size()
 		_name.position = Vector2(14.0 * factor, 6.0 * factor)
-		var right_reserve: float = minf(68.0, size.y)
-		var hp_x: float = _unit_hp_x(factor)
-		var avail_w: float = maxf(
-			42.0 * factor, size.x - right_reserve - hp_x * factor - 8.0 * factor
-		)
-		var bar_w: float = minf(avail_w, 86.0 * factor)
-		_hp_bar.position = Vector2(hp_x * factor, 28.0 * factor)
+		var bar_left: float = 14.0 * factor
+		var bar_w: float = maxf(64.0, size.x - danger_reserve - bar_left)
+		_hp_bar.position = Vector2(bar_left, 28.0 * factor)
 		_hp_bar.size = Vector2(bar_w, maxf(6.0, 6.0 * factor))
 	queue_redraw()
 
@@ -144,61 +193,108 @@ func _draw() -> void:
 	if size.x <= 0.0 or size.y <= 0.0:
 		return
 	var factor: float = maxf(1.0, size.y / 45.0)
-	var u: int = maxi(1, floori(factor))
+	var u: int = maxi(1, roundi(factor))
 	var is_enemy: bool = int(actor.get("faction", -1)) == DomainEnums.Faction.ENEMY
-	PixelSurface.draw_surface(
-		self,
-		Rect2(Vector2.ZERO, size),
-		"danger" if is_enemy else "window",
-		u,
-		_assets,
-		false,
-		false,
-		TOP_BORDER_ONLY_MASK
+	draw_rect(Rect2(Vector2.ZERO, size), PixelTokens.BG_HEADER)
+	draw_rect(
+		Rect2(0.0, 0.0, size.x, 2.0 if is_enemy else 1.0),
+		PixelTokens.FACTION_ENEMY if is_enemy else PixelTokens.BORDER_METAL
 	)
-	_draw_top_corners(factor)
 	if not _place_name.is_empty():
 		return
 	if not actor.is_empty():
 		_draw_unit_hud(factor, u)
 	elif not terrain_values.is_empty():
 		_draw_terrain_hud(factor, u)
-
-
-func _draw_top_corners(factor: float) -> void:
-	for idx: int in range(2):
-		var corner: Texture2D = _textures.get("corner_%d" % idx)
-		if corner == null:
-			continue
-		var c_size: Vector2 = corner.get_size() * factor
-		var x: float = 0.0 if idx == 0 else size.x - c_size.x
-		draw_texture_rect(corner, Rect2(Vector2(x, -c_size.y * 0.5), c_size), false)
+	if _danger_button != null and _danger_button.visible and _danger_rect.has_area():
+		var d_rect: Rect2 = _danger_rect
+		if _danger_button.button_pressed:
+			d_rect.position.y += 1.0
+		var d_fill: Color = (
+			PixelTokens.TONE_ENEMY_TOP
+			if _danger_active
+			else (
+				PixelTokens.ROW_PRESSED
+				if _danger_button.button_pressed
+				else (PixelTokens.ROW_HOVER if _danger_button.is_hovered() else PixelTokens.BG_ELEVATED)
+			)
+		)
+		var d_edge: Color = (
+			PixelTokens.FACTION_ENEMY
+			if _danger_active
+			else (PixelTokens.BORDER_HIGHLIGHT if _danger_button.is_hovered() else PixelTokens.BORDER_METAL)
+		)
+		draw_rect(d_rect.grow(1.0), PixelTokens.BORDER_OUTER)
+		draw_rect(d_rect, d_fill)
+		draw_rect(d_rect, d_edge, false, 1.0)
 
 
 func _draw_unit_hud(factor: float, u: int) -> void:
-	var top_in: float = float(PixelSurface.BORDER_LAYERS * u)
 	var stripe_col: Color = PixelTokens.faction_color(int(actor.get("faction", 0)))
 	var stripe_rect := Rect2(
-		Vector2(4.0 * factor, top_in + 2.0 * factor),
-		Vector2(maxf(3.0, 3.0 * factor), maxf(4.0, size.y - top_in - 5.0 * factor))
+		Vector2(4.0 * factor, 6.0 * factor),
+		Vector2(maxf(3.0, 2.5 * factor), maxf(8.0, size.y - 12.0 * factor))
 	)
-	draw_rect(stripe_rect.grow(1.0), PixelTokens.BORDER_OUTER)
 	draw_rect(stripe_rect, stripe_col)
-	var hud_icons: Dictionary = _content.get("interface", {}).get("mapHud", {}).get("icons", {})
-	var hp_x: float = _unit_hp_x(factor)
-	var hp_text: String = "%d/%d" % [int(actor.get("hp", 0)), int(actor.get("maxHp", 1))]
-	_draw_icon(str(hud_icons.get("hp", "")), Vector2(hp_x, 12.0), factor)
-	_draw_number(hp_text, Vector2(hp_x + 28.0, 14.0), factor, u)
-	_draw_icon(str(hud_icons.get("level", "")), Vector2(14.0, 29.0), factor)
-	_draw_number(str(int(actor.get("level", 1))), Vector2(32.0, 31.0), factor, u)
+	var lv_text: String = "Lv.%d" % int(actor.get("level", 1))
+	var label_sz: int = PixelTokens.font_size("label", u)
+	var body_sz: int = PixelTokens.font_size("body", u)
+	var name_end_x: float = _name.position.x + _name.get_minimum_size().x + 6.0 * factor
+	var row1_y: float = _name.position.y + PixelTheme.FONT.get_ascent(body_sz)
+	draw_string(
+		PixelTheme.FONT,
+		Vector2(name_end_x + 1.0, row1_y + 1.0),
+		lv_text,
+		HORIZONTAL_ALIGNMENT_LEFT,
+		-1.0,
+		label_sz,
+		PixelTokens.TEXT_SHADOW
+	)
+	draw_string(
+		PixelTheme.FONT,
+		Vector2(name_end_x, row1_y),
+		lv_text,
+		HORIZONTAL_ALIGNMENT_LEFT,
+		-1.0,
+		label_sz,
+		PixelTokens.TEXT_SECONDARY
+	)
+	var lv_w: float = PixelTheme.FONT.get_string_size(lv_text, 0, -1, label_sz).x
+	var hp_text: String = "HP %d/%d" % [int(actor.get("hp", 0)), int(actor.get("maxHp", 1))]
+	var num_sz: int = PixelTokens.font_size("number", u)
+	var right_edge: float = (
+		_danger_rect.position.x - 10.0
+		if _danger_rect.has_area()
+		else size.x - 12.0 * factor
+	)
+	var hp_w: float = PixelTheme.FONT.get_string_size(hp_text, 0, -1, num_sz).x
+	var hp_x: float = maxf(name_end_x + lv_w + 10.0, right_edge - hp_w)
+	draw_string(
+		PixelTheme.FONT,
+		Vector2(hp_x + 1.0, row1_y + 1.0),
+		hp_text,
+		HORIZONTAL_ALIGNMENT_LEFT,
+		-1.0,
+		num_sz,
+		PixelTokens.TEXT_SHADOW
+	)
+	draw_string(
+		PixelTheme.FONT,
+		Vector2(hp_x, row1_y),
+		hp_text,
+		HORIZONTAL_ALIGNMENT_LEFT,
+		-1.0,
+		num_sz,
+		PixelTokens.TEXT_PRIMARY
+	)
 
 
 func _draw_terrain_hud(factor: float, u: int) -> void:
-	var thumb_pos := Vector2(10.0 * factor, 13.0 * factor)
+	var thumb_pos := Vector2(10.0 * factor, 11.0 * factor)
 	var thumb_size := Vector2(24.0 * factor, 24.0 * factor)
 	var thumb_rect := Rect2(thumb_pos, thumb_size)
 	draw_rect(thumb_rect.grow(2.0), PixelTokens.BORDER_OUTER)
-	draw_rect(thumb_rect.grow(1.0), PixelTokens.BORDER_GOLD)
+	draw_rect(thumb_rect.grow(1.0), PixelTokens.BORDER_METAL)
 	draw_rect(thumb_rect, PixelTokens.BG_DEEP)
 	var src_rect: Rect2 = _tile_source_rect(cell)
 	if _tileset_texture != null and src_rect.has_area():

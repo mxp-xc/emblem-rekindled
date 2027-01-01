@@ -16,6 +16,53 @@ func _init(ctx: RefCounted, session: RefCounted) -> void:
 	_session = session
 
 
+# 统计当前玩家回合编号与我方存活可见单位的行动就绪情况（供顶栏状态条与 Tab 切人复用）。
+func readiness() -> Dictionary:
+	var ready_ids: Array[int] = []
+	var total: int = 0
+	for uid: int in _ctx.deployment_order:
+		var actor: Dictionary = _ctx.units.get(uid, {})
+		if (
+			actor.is_empty()
+			or int(actor["faction"]) != Enums.Faction.PLAYER
+			or not _ctx.alive(actor)
+		):
+			continue
+		total += 1
+		if int(actor.get("action", 0)) != Enums.ActionState.ACTED:
+			ready_ids.append(uid)
+	return {
+		"round": _ctx.round_number,
+		"ready": ready_ids.size(),
+		"total": total,
+		"readyIds": ready_ids,
+	}
+
+
+# 计算指定指挥官与友军在当前棋盘上的统率阵线联结坐标（供军令抽屉实时可视化）。
+func commander_preview(commander_id: int, policy: int) -> Dictionary:
+	var leader: Dictionary = _ctx.units.get(commander_id, {})
+	if leader.is_empty() or not _ctx.alive(leader):
+		return {}
+	var allies: Array[Dictionary] = []
+	for actor: Dictionary in _ctx.units.values():
+		if (
+			int(actor["faction"]) != Enums.Faction.ALLY
+			or not _ctx.alive(actor)
+			or Enums.is_monster_group(int(actor.get("classGroup", 0)))
+		):
+			continue
+		allies.append(
+			{"id": int(actor["id"]), "cell": Vector2i(int(actor["x"]), int(actor["y"]))}
+		)
+	return {
+		"commanderId": commander_id,
+		"commanderCell": Vector2i(int(leader["x"]), int(leader["y"])),
+		"policy": policy,
+		"allies": allies,
+	}
+
+
 # 结束当前阶段并推进至下一个存在行动单位的阶段，期间自动结算敌军回合后事件、克隆与回复戒。
 func end_phase() -> Dictionary:
 	if not _ctx.pending_move.is_empty():

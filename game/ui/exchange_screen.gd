@@ -63,6 +63,7 @@ func setup(content: Dictionary, shared_assets: RefCounted = null) -> void:
 	_softkeys.bind_assets(_assets)
 	_softkeys.configure_primary("确认", false, false)
 	_softkeys.configure_back("返回", true, true)
+	_softkeys.primary_pressed.connect(_quick_transfer_to_empty)
 	_softkeys.back_pressed.connect(go_back)
 	add_child(_softkeys)
 	resized.connect(_layout)
@@ -183,6 +184,14 @@ func _render_inventories() -> void:
 			child.queue_free()
 		var party_member: Dictionary = _parties[owner]
 		var equipped_id: String = str(party_member.get("equippedInstanceId", ""))
+		if (
+			source_locked
+			and owner != _source_owner
+			and party_member["inventory"].size() < Constants.BAG_CAPACITY
+		):
+			var empty_row: Button = _create_row(owner, "", "（放入空位）", "", null, false, false)
+			empty_row.name = "TransferHere"
+			_lists[owner].add_child(empty_row)
 		for held: Dictionary in party_member["inventory"]:
 			var tid: int = int(held["templateId"])
 			var meta: Dictionary = _assets.item_meta(tid)
@@ -201,16 +210,24 @@ func _render_inventories() -> void:
 			if source_locked and owner == _source_owner:
 				row.focus_mode = Control.FOCUS_NONE
 			_lists[owner].add_child(row)
-		if (
-			source_locked
-			and owner != _source_owner
-			and party_member["inventory"].size() < Constants.BAG_CAPACITY
-		):
-			var empty_row: Button = _create_row(owner, "", "（放入空位）", "", null, false, false)
-			empty_row.name = "TransferHere"
-			_lists[owner].add_child(empty_row)
+	var can_quick: bool = (
+		source_locked
+		and _source_owner >= 0
+		and _parties[1 - _source_owner]["inventory"].size() < Constants.BAG_CAPACITY
+	)
+	_softkeys.configure_primary("移入空位" if can_quick else "交换", can_quick, can_quick)
 	_focus_owner(_active_owner)
 	_layout()
+
+
+func _quick_transfer_to_empty() -> void:
+	if (
+		not source_locked
+		or _source_owner < 0
+		or _parties[1 - _source_owner]["inventory"].size() >= Constants.BAG_CAPACITY
+	):
+		return
+	_choose_item(1 - _source_owner, "")
 
 
 func _create_row(

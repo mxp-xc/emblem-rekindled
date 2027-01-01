@@ -6,6 +6,7 @@ const SchemaChecks = preload("res://core/schema_checks.gd")
 const AtomicJson = preload("res://persistence/atomic_json_file.gd")
 
 const SETTINGS_VERSION: int = 1
+const BATTLE_ANIM_MODES: Array[String] = ["full", "smart", "map"]
 
 var path: String
 
@@ -44,6 +45,8 @@ func read() -> Dictionary:
 			"full_growth": bool(data.get("full_growth", false)),
 			"infinite_action": bool(data.get("infinite_action", false)),
 			"bonus_battle_used": bool(data.get("bonus_battle_used", false)),
+			"fast_enemy_turn": bool(data.get("fast_enemy_turn", false)),
+			"battle_animation_mode": str(data.get("battle_animation_mode", "full")),
 		},
 	}
 
@@ -60,6 +63,8 @@ func write(settings: Dictionary) -> Dictionary:
 		"full_growth": bool(settings.get("full_growth", false)),
 		"infinite_action": bool(settings.get("infinite_action", false)),
 		"bonus_battle_used": bool(settings.get("bonus_battle_used", false)),
+		"fast_enemy_turn": bool(settings.get("fast_enemy_turn", false)),
+		"battle_animation_mode": str(settings.get("battle_animation_mode", "full")),
 	}
 	return AtomicJson.write_json(path, payload, "设置")
 
@@ -73,6 +78,8 @@ static func default_settings() -> Dictionary:
 		"full_growth": false,
 		"infinite_action": false,
 		"bonus_battle_used": false,
+		"fast_enemy_turn": false,
+		"battle_animation_mode": "full",
 	}
 
 
@@ -84,4 +91,6 @@ func _valid(settings: Dictionary) -> bool:
 		and settings.get("full_growth", false) is bool
 		and settings.get("infinite_action", false) is bool
 		and settings.get("bonus_battle_used", false) is bool
+		and settings.get("fast_enemy_turn", false) is bool
+		and str(settings.get("battle_animation_mode", "full")) in BATTLE_ANIM_MODES
 	)

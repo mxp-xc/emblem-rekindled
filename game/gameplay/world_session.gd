@@ -12,6 +12,7 @@ const Items = preload("res://gameplay/item_and_staff_rules.gd")
 var _rules: Dictionary
 var _world_rules: Dictionary
 var _items: Dictionary = {}
+var _combat: RefCounted
 var _inventory: RefCounted
 
 
@@ -21,7 +22,8 @@ func _init(rules: Dictionary) -> void:
 	_world_rules = rules.get("chapterRules", {}).get("worldRules", {})
 	for item: Dictionary in _rules["itemTemplates"]:
 		_items[int(item["id"])] = item
-	_inventory = Items.new(Combat.new(_rules))
+	_combat = Combat.new(_rules)
+	_inventory = Items.new(_combat)
 
 
 # 执行世界整备操作（open_shop / buy / sell / trade / deposit / take / finish），不修改原输入。
@@ -77,6 +79,9 @@ func apply_inventory(progress: Dictionary, operation: String, details: Dictionar
 			if partner.is_empty():
 				return SchemaChecks.failure("UNIT_NOT_IN_PARTY")
 			_inventory.auto_equip(partner)
+		for member: Dictionary in next["party"]:
+			if str(member.get("equippedInstanceId", "")).is_empty():
+				_inventory.auto_equip(member)
 		return {"ok": true, "progress": next}
 	if operation == "trade":
 		var partner: Dictionary = actor(next, int(details.get("partner", -1)))
@@ -292,10 +297,12 @@ func can_equip(owner: Dictionary, held: Dictionary) -> bool:
 	return _inventory.can_equip(owner, held)
 
 
-# 一次性构建世界整备/商店界面所需的商品列表、装备资格与出售折价元数据。
+# 一次性构建世界整备/商店界面所需的商品列表、装备资格、出售折价与试装属性差值元数据。
 func build_inventory_view_meta(progress: Dictionary) -> Dictionary:
 	var equip_map: Dictionary = {}
 	var sale_prices: Dictionary = {}
+	var baselines: Dictionary = {}
+	var previews: Dictionary = {}
 	var stock_normal: Array[Dictionary] = shop_stock(progress, false)
 	var stock_special: Array[Dictionary] = shop_stock(progress, true)
 	for held: Dictionary in progress.get("warehouse", []):
@@ -303,29 +310,61 @@ func build_inventory_view_meta(progress: Dictionary) -> Dictionary:
 	for member: Dictionary in progress.get("party", []):
 		var uid: String = str(int(member["id"]))
 		var member_equip: Dictionary = {}
+		var member_previews: Dictionary = {}
+		baselines[uid] = _combat.information(member, {})
 		for held: Dictionary in member.get("inventory", []):
-			member_equip[str(held["id"])] = _can_equip_or_use(member, held)
-			sale_prices[str(held["id"])] = sale_price(held)
+			var key: String = str(held["id"])
+			member_equip[key] = _can_equip_or_use(member, held)
+			sale_prices[key] = sale_price(held)
+			if _inventory.can_equip(member, held):
+				member_previews[key] = _preview_equip_info(member, held)
 		for held: Dictionary in progress.get("warehouse", []):
-			member_equip[str(held["id"])] = _can_equip_or_use(member, held)
+			var key: String = str(held["id"])
+			member_equip[key] = _can_equip_or_use(member, held)
+			if _inventory.can_equip(member, held):
+				member_previews[key] = _preview_equip_info(member, held)
 		for stock_list: Array in [stock_normal, stock_special]:
 			for item: Dictionary in stock_list:
 				var tid_key: String = "tpl:" + str(int(item["templateId"]))
 				member_equip[tid_key] = _can_equip_or_use(member, item)
+				if _inventory.can_equip(member, item):
+					member_previews[tid_key] = _preview_equip_info(member, item)
 		equip_map[uid] = member_equip
+		previews[uid] = member_previews
 	return {
 		"shopStockNormal": stock_normal,
 		"shopStockSpecial": stock_special,
 		"canEquip": equip_map,
 		"salePrices": sale_prices,
+		"baselines": baselines,
+		"previewStats": previews,
 	}
+
+
+func _preview_equip_info(member: Dictionary, held: Dictionary) -> Dictionary:
+	var sim: Dictionary = member.duplicate(true)
+	var item_copy: Dictionary = held.duplicate(true)
+	var item_id: String = str(item_copy.get("id", "__preview__"))
+	item_copy["id"] = item_id
+	var found: bool = false
+	for existing: Dictionary in sim.get("inventory", []):
+		if str(existing.get("id", "")) == item_id:
+			found = true
+			break
+	if not found:
+		sim["inventory"].append(item_copy)
+	sim["equippedInstanceId"] = item_id
+	return _combat.information(sim, {})
 
 
 func _can_equip_or_use(owner: Dictionary, held: Dictionary) -> bool:
 	var tid: int = int(held.get("templateId", 0))
 	var definition: Dictionary = _items.get(tid, {})
-	if (int(definition.get("categoryMask", 0)) & Enums.WeaponCategory.ITEM) != 0:
+	var cat: int = int(definition.get("categoryMask", 0))
+	if (cat & Enums.WeaponCategory.ITEM) != 0:
 		return true
+	if (cat & Enums.WeaponCategory.STAFF) != 0:
+		return (int(owner.get("equipMask", 0)) & Enums.WeaponCategory.STAFF) != 0
 	return _inventory.can_equip(owner, held)
 
 

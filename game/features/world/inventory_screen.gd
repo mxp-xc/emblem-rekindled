@@ -147,10 +147,9 @@ func present(progress: Dictionary, view_meta: Dictionary = {}) -> void:
 		btn.icon = InventoryTransactions.resolve_member_icon(_content, _assets, uid)
 		btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		btn.expand_icon = true
+		btn.focus_mode = Control.FOCUS_NONE
 		btn.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		btn.pressed.connect(_party_pressed.bind(idx))
-		btn.focus_entered.connect(_preview_actor.bind(idx))
-		NavigableView.connect_hover_focus(btn)
 		_party.add_child(btn)
 	show()
 	_render()
@@ -312,7 +311,7 @@ func _build_ui(content: Dictionary) -> void:
 	_party_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	add_child(_party_scroll)
 	_party = HBoxContainer.new()
-	_party.add_theme_constant_override("separation", 4)
+	_party.add_theme_constant_override("separation", 12)
 	_party_scroll.add_child(_party)
 	_tabs = HBoxContainer.new()
 	_tabs.add_theme_constant_override("separation", 2)
@@ -343,9 +342,12 @@ func _build_ui(content: Dictionary) -> void:
 	_operations_surface.set_show_shadow(true)
 	_operations_surface.bind_assets(_assets)
 	_operations.add_child(_operations_surface)
+	var op_margin := MarginContainer.new()
+	op_margin.name = "OpMargin"
+	_operations.add_child(op_margin)
 	_operation_rows = VBoxContainer.new()
-	_operation_rows.add_theme_constant_override("separation", 4)
-	_operations.add_child(_operation_rows)
+	_operation_rows.add_theme_constant_override("separation", 6)
+	op_margin.add_child(_operation_rows)
 	for entry: Array in [["Shop", "商店"], ["Warehouse", "仓库"], ["Trade", "交换"]]:
 		var row := PixelRowButton.new()
 		row.name = str(entry[0])
@@ -389,21 +391,6 @@ func _build_ui(content: Dictionary) -> void:
 	_notice_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 
-func _preview_actor(index: int) -> void:
-	var valid_page: bool = (
-		page in ["overview", "partner"] and not (page == "partner" and index == _source_index)
-	)
-	if (
-		stage not in ["confirm", "notice"]
-		and _pending.is_empty()
-		and valid_page
-		and index != _index
-	):
-		_index = index
-		_item_index = 0
-		_render()
-
-
 func _party_pressed(index: int) -> void:
 	if stage in ["confirm", "notice"] or not _pending.is_empty():
 		return
@@ -413,10 +400,20 @@ func _party_pressed(index: int) -> void:
 		page = "exchange"
 		stage = "tabs"
 		_render()
-	elif page == "overview":
+	if page == "overview":
+		if index != _index:
+			_index = index
+			_item_index = 0
+		else:
+			_operation_index = 0
+			page = "operations"
+		_render()
+	elif page in ["warehouse", "shop"] and index != _index:
 		_index = index
-		_operation_index = 0
-		page = "operations"
+		_item_index = 0
+		_click_selected = -1
+		if stage == "items" and _tab_items(_tab).is_empty():
+			stage = "tabs"
 		_render()
 
 
@@ -496,7 +493,10 @@ func _select_item(index: int) -> void:
 	if _item_index != index:
 		_click_selected = -1
 	_item_index = index
-	_footer.present(_items[index])
+	var cmp: Dictionary = InventoryTransactions.preview_comparison(
+		_view_meta, int(_progress["party"][_index]["id"]), _items[index]
+	)
+	_footer.present(_items[index], cmp["derived"], false, cmp["baseline"])
 	if page == "shop" and stage == "items":
 		var val: int = (
 			int(_items[index]["price"])
@@ -521,6 +521,10 @@ func _ask(index: int) -> void:
 	_pending_details = req["details"]
 	if not req["ok"]:
 		_show_notice(str(req["error"]))
+		return
+	if page == "warehouse":
+		stage = "confirm"
+		_commit_pending_transaction()
 		return
 	stage = "confirm"
 	_render()
@@ -576,23 +580,23 @@ func _render() -> void:
 	if _progress.is_empty() or _progress.get("party", []).is_empty():
 		return
 	var owner: Dictionary = _progress["party"][_index]
-	var show_party: bool = page in ["overview", "operations", "partner"]
-	_heading.visible = show_party
-	_header_icon.visible = show_party
-	_party_scroll.visible = show_party
+	var show_header: bool = page in ["overview", "operations", "partner"]
+	_heading.visible = show_header
+	_header_icon.visible = show_header
+	_party_scroll.visible = show_header or page in ["warehouse", "shop"]
 	var source_member: Dictionary = (
 		_progress["party"][_source_index] if _source_index >= 0 else owner
 	)
 	var header_tabs: Dictionary = InventoryTransactions.header_and_tabs(
 		page, owner, source_member, _progress, _shop_special
 	)
-	if show_party and _index < _party.get_child_count():
+	if show_header and _index < _party.get_child_count():
 		_header_icon.texture = (_party.get_child(_index) as Button).icon
 		_heading.text = str(header_tabs["heading"])
 	for btn_idx: int in range(_party.get_child_count()):
 		var p_btn := _party.get_child(btn_idx) as Button
 		p_btn.disabled = (
-			page not in ["overview", "partner"] or (page == "partner" and btn_idx == _source_index)
+			page == "operations" or page == "exchange" or (page == "partner" and btn_idx == _source_index)
 		)
 	_operations.visible = page == "operations"
 	for op_btn: Button in _operation_rows.get_children():
@@ -629,8 +633,6 @@ func _render() -> void:
 		NavigableView.focus_index(_tabs.get_children(), _tab)
 	elif page in ["overview", "partner"] and _index < _party.get_child_count():
 		var active_member := _party.get_child(_index) as Button
-		if active_member.is_inside_tree() and not active_member.disabled:
-			active_member.grab_focus()
 		_party_scroll.call_deferred("ensure_control_visible", active_member)
 	elif page in ["warehouse", "shop"] and not _items.is_empty():
 		NavigableView.focus_index(_rows.get_children(), _item_index)
@@ -711,59 +713,50 @@ func _layout() -> void:
 	_heading.position = Vector2(_header_icon.position.x + icon_sz + float(4 * u), area.position.y)
 	_heading.size = Vector2(maxf(24.0, area.end.x - _heading.position.x - float(6 * u)), head_h)
 	_heading.add_theme_font_size_override("font_size", PixelTokens.font_size("heading", u))
-	var party_h: float = maxf(PixelTokens.MIN_TOUCH_PX + float(4 * u), float(20 * u))
-	_party_scroll.position = area.position + Vector2(float(4 * u), head_h + float(2 * u))
+	var party_h: float = maxf(80.0, float(30 * u))
+	var in_trade_tab: bool = page in ["warehouse", "shop"]
+	var party_y: float = float(2 * u) if in_trade_tab else head_h + float(2 * u)
+	_party_scroll.position = area.position + Vector2(float(4 * u), party_y)
 	_party_scroll.size = Vector2(maxf(48.0, area.size.x - float(8 * u)), party_h)
 	var tab_h: float = minf(maxf(PixelTokens.MIN_TOUCH_PX, float(18 * u)), area.size.y * 0.14)
-	_tabs.position = area.position
+	_tabs.position = Vector2(area.position.x, _party_scroll.position.y + party_h + float(2 * u))
 	_tabs.size = Vector2(area.size.x, tab_h)
 	var body_sz: int = PixelTokens.font_size("body", u)
 	InventoryTransactions.style_party_and_tabs(
 		_party, _tabs, page, _index, _source_index, _tab, area.size.x, tab_h, u, body_sz
 	)
 	var shop_h: float = maxf(24.0, float(18 * u))
-	_shop_rect = Rect2(area.position + Vector2(0.0, tab_h + float(u)), Vector2(area.size.x, shop_h))
+	var shop_pos := Vector2(area.position.x, _tabs.position.y + tab_h + float(u))
+	_shop_rect = Rect2(shop_pos, Vector2(area.size.x, shop_h))
 	_gold.position = _shop_rect.position + Vector2(float(6 * u), 0.0)
 	_gold.size = Vector2(area.size.x * 0.5 - float(8 * u), shop_h)
 	_gold.add_theme_font_size_override("font_size", body_sz)
 	_price.position = _shop_rect.position + Vector2(area.size.x * 0.5, 0.0)
 	_price.size = Vector2(area.size.x * 0.5 - float(6 * u), shop_h)
 	_price.add_theme_font_size_override("font_size", body_sz)
-	var bar_h: float = minf(
-		maxf(PixelTokens.SOFTKEY_BAR_MIN_HEIGHT, float(18 * u)), area.size.y * 0.16
-	)
-	_softkeys.position = Vector2(area.position.x, area.end.y - bar_h)
-	_softkeys.size = Vector2(area.size.x, bar_h)
-	var footer_h: float = maxf(44.0, 45.0 * factor)
-	_footer.position = Vector2(area.position.x, _softkeys.position.y - footer_h)
-	_footer.size = Vector2(area.size.x, footer_h)
+	var min_bar: float = maxf(PixelTokens.SOFTKEY_BAR_MIN_HEIGHT, float(18 * u))
+	_softkeys.size = Vector2(area.size.x, minf(min_bar, area.size.y * 0.16))
+	_softkeys.position = Vector2(area.position.x, area.end.y - _softkeys.size.y)
+	_footer.size = Vector2(area.size.x, maxf(44.0, 45.0 * factor))
+	_footer.position = Vector2(area.position.x, _softkeys.position.y - _footer.size.y)
 	var list_top: float = _party_scroll.position.y + party_h + float(2 * u)
-	if page == "shop":
-		list_top = _shop_rect.end.y + float(2 * u)
-	elif page == "warehouse":
-		list_top = area.position.y + tab_h + float(2 * u)
+	list_top = _shop_rect.end.y + float(2 * u) if page == "shop" else list_top
+	list_top = _tabs.position.y + tab_h + float(2 * u) if page == "warehouse" else list_top
 	var pad_x := float(4 * u)
+	var list_h: float = maxf(0.0, _footer.position.y - float(2 * u) - list_top)
 	_scroll.position = Vector2(area.position.x + pad_x, list_top)
-	_scroll.size = Vector2(
-		maxf(32.0, area.size.x - pad_x * 2.0),
-		maxf(0.0, _footer.position.y - float(2 * u) - list_top)
-	)
-	for row: Node in _rows.get_children():
-		if row.has_method("set_px_scale"):
-			row.set_px_scale(u)
-	var op_pad := float(7 * u)
-	_operations.add_theme_stylebox_override("panel", PixelTheme.empty_box(op_pad, op_pad))
-	for op_row: Node in _operation_rows.get_children():
-		if op_row.has_method("set_px_scale"):
-			op_row.set_px_scale(u)
-	_operations.size = Vector2(
-		maxf(96.0, minf(float(124 * u), area.size.x - float(16 * u))),
-		_operations.get_combined_minimum_size().y
-	)
+	_scroll.size = Vector2(maxf(32.0, area.size.x - pad_x * 2.0), list_h)
+	for r: Node in _rows.get_children() + _operation_rows.get_children():
+		if r.has_method("set_px_scale"):
+			r.set_px_scale(u)
+	var op_pad: int = maxi(12, 6 * u)
+	_operations.add_theme_stylebox_override("panel", PixelTheme.empty_box(0.0, 0.0))
+	for side: String in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
+		_operations.get_node("OpMargin").add_theme_constant_override(side, op_pad)
+	var op_w: float = maxf(96.0, minf(float(124 * u), area.size.x - float(16 * u)))
+	_operations.size = Vector2(op_w, _operations.get_combined_minimum_size().y)
 	_operations.position = area.get_center() - _operations.size * 0.5
-	_notice_surface.size = Vector2(
-		maxf(96.0, area.size.x - float(16 * u)), maxf(float(44 * u), 56.0)
-	)
+	_notice_surface.size = Vector2(maxf(96.0, area.size.x - float(16 * u)), maxf(float(44 * u), 56.0))
 	_notice_surface.position = area.get_center() - _notice_surface.size * 0.5
 	_notice_label.position = Vector2(float(6 * u), float(4 * u))
 	_notice_label.size = _notice_surface.size - Vector2(float(12 * u), float(8 * u))
@@ -772,17 +765,20 @@ func _layout() -> void:
 
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), PixelTokens.BORDER_OUTER)
+	draw_rect(Rect2(Vector2.ZERO, size), PixelTokens.BG_DEEP)
 	var area: Rect2 = _portrait_canvas()
 	if not area.has_area():
 		return
-	PixelSurface.draw_surface(
-		self, area, "card" if page == "warehouse" else "window", _px_scale, _assets
-	)
+	draw_rect(area, PixelTokens.BG_SURFACE if page == "warehouse" else PixelTokens.BG_DEEP)
 	if _heading != null and _heading.visible and _header_rect.has_area():
-		PixelSurface.draw_surface(self, _header_rect, "header", _px_scale, _assets)
+		var hr: Rect2 = _header_rect
+		draw_rect(hr, PixelTokens.BG_HEADER)
+		draw_rect(Rect2(hr.position.x, hr.end.y - 1.0, hr.size.x, 1.0), PixelTokens.BORDER_METAL)
 	if page == "shop" and _shop_rect.has_area():
-		PixelSurface.draw_surface(self, _shop_rect, "inset", _px_scale, _assets)
+		var sr: Rect2 = _shop_rect
+		var scol := Color(PixelTokens.BORDER_METAL, 0.5)
+		draw_rect(sr, PixelTokens.BG_HEADER)
+		draw_rect(Rect2(sr.position.x, sr.end.y - 1.0, sr.size.x, 1.0), scol)
 
 
 static func _add_label(parent: Node, align: HorizontalAlignment, col: Color) -> Label:

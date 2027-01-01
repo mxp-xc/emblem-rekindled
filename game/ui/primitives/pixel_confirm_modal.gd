@@ -165,8 +165,9 @@ func _layout() -> void:
 		cursor_y += title_h + gap
 	body_label.position = Vector2(border_in, cursor_y)
 	body_label.size = Vector2(content_w, maxf(line_h, panel_h - cursor_y - border_in - btn_h - gap))
-	var btn_w: float = maxf(PixelTokens.SOFTKEY_MIN_WIDTH, (content_w - gap) * 0.5)
-	btn_w = minf(btn_w, (content_w - 4.0) * 0.5)
+	var btn_gap: float = maxf(16.0, float(6 * u))
+	var btn_w: float = maxf(PixelTokens.SOFTKEY_MIN_WIDTH, (content_w - btn_gap) * 0.5)
+	btn_w = minf(btn_w, (content_w - btn_gap) * 0.5)
 	var btn_y: float = panel_h - border_in - btn_h
 	confirm_button.position = Vector2(border_in, btn_y)
 	confirm_button.size = Vector2(btn_w, btn_h)

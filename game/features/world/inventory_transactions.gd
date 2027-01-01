@@ -192,6 +192,20 @@ static func find_partner(progress: Dictionary, partner_id: int) -> Dictionary:
 	return {}
 
 
+# 查询当前角色试装指定物品后的属性面板与当前装备基线（供底部详情条展示 Δ 差值）。
+static func preview_comparison(
+	view_meta: Dictionary, owner_id: int, item: Dictionary
+) -> Dictionary:
+	var uid: String = str(owner_id)
+	var item_key: String = (
+		str(item["id"]) if item.has("id") else "tpl:" + str(int(item["templateId"]))
+	)
+	return {
+		"derived": view_meta.get("previewStats", {}).get(uid, {}).get(item_key, {}),
+		"baseline": view_meta.get("baselines", {}).get(uid, {}),
+	}
+
+
 # 为正式队伍成员解析待机精灵小图标，缺失时回退至角色头像。
 static func resolve_member_icon(content: Dictionary, assets: RefCounted, unit_id: int) -> Texture2D:
 	var anim: Variant = content.get("mapAnimations", {}).get("units", {}).get(str(unit_id), {})
@@ -235,16 +249,14 @@ static func style_party_and_tabs(
 	u: int,
 	body_sz: int
 ) -> void:
-	var party_sz := Vector2(
-		maxf(PixelTokens.MIN_TOUCH_PX, float(18 * u)), maxf(PixelTokens.MIN_TOUCH_PX, float(16 * u))
-	)
+	var party_sz := Vector2(maxf(72.0, float(28 * u)), maxf(72.0, float(28 * u)))
 	var hi_box := flat_box(PixelTokens.ROW_SELECTED, PixelTokens.BORDER_GOLD, maxi(2, u - 1))
 	var lock_box := flat_box(PixelTokens.ROW_LOCKED, PixelTokens.BORDER_GOLD, maxi(2, u - 1))
 	var norm_box := flat_box(PixelTokens.BG_ELEVATED, PixelTokens.BORDER_METAL, maxi(1, u / 2))
 	for idx: int in range(party.get_child_count()):
 		var btn := party.get_child(idx) as Button
 		btn.custom_minimum_size = party_sz
-		btn.add_theme_constant_override("icon_max_width", 12 * u)
+		btn.add_theme_constant_override("icon_max_width", maxi(52, 22 * u))
 		var p_box: StyleBoxFlat = (
 			lock_box
 			if (page == "partner" and idx == source_index)

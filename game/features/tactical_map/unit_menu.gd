@@ -8,6 +8,7 @@ signal intent(kind: String, details: Dictionary)
 const NavigableView = preload("res://ui/navigable_view.gd")
 const PixelRowButton = preload("res://ui/primitives/pixel_row_button.gd")
 const PixelSurface = preload("res://ui/primitives/pixel_surface.gd")
+const PixelTheme = preload("res://ui/pixel_theme.gd")
 const PixelTokens = preload("res://ui/pixel_tokens.gd")
 const UiAssets = preload("res://ui/ui_assets.gd")
 
@@ -67,13 +68,16 @@ func setup(data: Dictionary, shared_assets: RefCounted = null) -> void:
 	_surface.bind_assets(_assets)
 	_surface.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_surface)
+	var margin_box := MarginContainer.new()
+	margin_box.name = "ContentMargin"
+	add_child(margin_box)
 	var status := VBoxContainer.new()
 	status.name = "Status"
 	status.add_theme_constant_override("separation", 0)
-	add_child(status)
+	margin_box.add_child(status)
 	_actions = VBoxContainer.new()
 	_actions.name = "Actions"
-	_actions.add_theme_constant_override("separation", PixelTokens.SPACE_XS)
+	_actions.add_theme_constant_override("separation", PixelTokens.SPACE_SM)
 	status.add_child(_actions)
 	for entry: Array in ACTION_ENTRIES:
 		var button: Button = _create_action_button(str(entry[0]), str(entry[1]), str(entry[2]))
@@ -98,14 +102,15 @@ func present(available: Array) -> void:
 func place_near(cell: Rect2, bounds: Rect2) -> void:
 	if bounds.size.x <= 0.0 or bounds.size.y <= 0.0:
 		return
-	var target_scale: int = clampi(PixelTokens.integer_scale(bounds), 2, 3)
+	var target_scale: int = maxi(2, PixelTokens.integer_scale(bounds))
 	_apply_scale(target_scale)
 	var minimum: Vector2 = get_combined_minimum_size()
 	var factor: float = minf(
 		1.0, minf(bounds.size.y / maxf(1.0, minimum.y), bounds.size.x / maxf(1.0, minimum.x))
 	)
 	scale = Vector2.ONE * factor
-	size = Vector2(minf(float(76 * _px_scale), bounds.size.x / maxf(0.01, factor)), minimum.y)
+	var target_w: float = maxf(164.0, float(84 * _px_scale))
+	size = Vector2(minf(target_w, bounds.size.x / maxf(0.01, factor)), minimum.y)
 	var extent: Vector2 = size * factor
 	var gap: float = float(PixelTokens.SPACE_MD)
 	var point := Vector2(cell.end.x + gap, cell.get_center().y - extent.y * 0.5)
@@ -144,19 +149,19 @@ func _apply_scale(next_scale: int) -> void:
 	_px_scale = maxi(1, next_scale)
 	if _surface != null:
 		_surface.set_px_scale(_px_scale)
-	var margin: int = (PixelSurface.BORDER_LAYERS + 1) * _px_scale
-	var box := StyleBoxFlat.new()
-	box.bg_color = Color.TRANSPARENT
-	box.content_margin_left = margin
-	box.content_margin_right = margin
-	box.content_margin_top = margin
-	box.content_margin_bottom = margin
-	add_theme_stylebox_override("panel", box)
+	var margin: int = maxi(10, 4 * _px_scale)
+	add_theme_stylebox_override("panel", PixelTheme.empty_box(0.0, 0.0))
+	var cm: MarginContainer = get_node_or_null("ContentMargin") as MarginContainer
+	if cm != null:
+		cm.add_theme_constant_override("margin_left", margin)
+		cm.add_theme_constant_override("margin_right", margin)
+		cm.add_theme_constant_override("margin_top", margin)
+		cm.add_theme_constant_override("margin_bottom", margin)
 	for kind_key: String in _buttons:
 		var btn: Button = _buttons[kind_key]
 		btn.set_px_scale(_px_scale)
 		btn.custom_minimum_size = Vector2(
-			float(56 * _px_scale), maxf(PixelTokens.MIN_TOUCH_PX, float(16 * _px_scale))
+			maxf(148.0, float(72 * _px_scale)), maxf(52.0, float(20 * _px_scale))
 		)
 
 

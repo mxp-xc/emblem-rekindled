@@ -121,10 +121,13 @@ func advance() -> void:
 	queue_redraw()
 
 
-# 确认关闭成长面板或翻页升级教程。
+# 确认关闭成长面板、跳过轻量化经验条或翻页升级教程。
 func go_back() -> void:
 	if current_step.get("kind") == "summary":
 		summary.confirm()
+		return
+	if current_step.get("kind") == "exp_toast":
+		_start_next()
 		return
 	if current_step.get("kind") != "tutorial" or _tutorial_scroll > 0:
 		return
@@ -314,6 +317,8 @@ func _draw() -> void:
 		return
 	var panel := Rect2(0.0, 0.0, PixelTokens.NATIVE_WIDTH, 32.0)
 	match kind:
+		"exp_toast":
+			panel.size.y = 40.0
 		"message":
 			if current_step.has("secondLine") or current_step.has("templateId"):
 				panel.size.y = 52.0
@@ -328,14 +333,16 @@ func _draw() -> void:
 	PixelSurface.draw_surface(
 		self,
 		panel_rect,
-		"header" if kind == "message" else "window",
+		"header" if kind in ["message", "exp_toast"] else "window",
 		px_scale,
 		_assets,
 		kind == "growth",
 		true,
 		0
 	)
-	if kind == "message":
+	if kind == "exp_toast":
+		_draw_exp_toast(origin, panel.size, factor)
+	elif kind == "message":
 		_draw_message(origin, panel.size, factor)
 	elif kind == "tutorial":
 		_tutorial_clip.position = origin + Vector2(4.0, 6.0) * factor
@@ -346,6 +353,43 @@ func _draw() -> void:
 		_tutorial_text.add_theme_constant_override(
 			"line_spacing", roundi(19.0 * factor - PixelTheme.FONT.get_height(font_sz))
 		)
+
+
+func _draw_exp_toast(origin: Vector2, dimensions: Vector2, factor: float) -> void:
+	var before: int = int(current_step.get("before", 0))
+	var after: int = int(current_step.get("after", 0))
+	var amount: int = int(current_step.get("amount", 0))
+	var shared: int = int(current_step.get("sharedCount", 0))
+	var title: String = "%s  EXP +%d%s" % [
+		str(current_step.get("name", "")),
+		amount,
+		" · 全队共享" if shared > 0 else "",
+	]
+	_draw_text(
+		title,
+		origin + Vector2(dimensions.x * 0.5, 16.0) * factor,
+		factor,
+		PixelTokens.TEXT_GOLD,
+		true
+	)
+	var ratio: float = clampf(float(model.tick) / 7.0, 0.0, 1.0) if model != null else 1.0
+	var shown: float = lerpf(float(before), float(after), ratio)
+	var bar_w: float = dimensions.x - 66.0
+	var bar_pos: Vector2 = origin + Vector2(12.0, 24.0) * factor
+	var bar_rect := Rect2(bar_pos, Vector2(bar_w, 7.0) * factor)
+	draw_rect(bar_rect.grow(maxf(1.0, factor * 0.5)), PixelTokens.BORDER_OUTER)
+	draw_rect(bar_rect, PixelTokens.HP_TRACK)
+	draw_rect(
+		Rect2(bar_pos, Vector2(bar_w * clampf(shown / 100.0, 0.0, 1.0), 7.0) * factor),
+		PixelTokens.TEXT_GOLD
+	)
+	_draw_text(
+		"%d/100" % roundi(shown),
+		origin + Vector2(dimensions.x - 48.0, 31.0) * factor,
+		factor,
+		PixelTokens.TEXT_PRIMARY,
+		false
+	)
 
 
 func _draw_message(origin: Vector2, dimensions: Vector2, factor: float) -> void:

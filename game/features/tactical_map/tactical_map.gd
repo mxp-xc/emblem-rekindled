@@ -7,12 +7,14 @@ signal cell_selected(cell: Vector2i)
 signal cell_double_clicked(cell: Vector2i)
 signal cell_hovered(cell: Vector2i)
 signal empty_clicked
+signal right_clicked
 signal interacted
 signal view_changed
 
 const Constants = preload("res://core/domain_constants.gd")
 const Enums = preload("res://core/domain_enums.gd")
 const ViewportCamera = preload("res://core/viewport_camera.gd")
+const Overlays = preload("res://features/tactical_map/tactical_map_overlays.gd")
 const PixelSurface = preload("res://ui/primitives/pixel_surface.gd")
 const PixelTheme = preload("res://ui/pixel_theme.gd")
 const PixelTokens = preload("res://ui/pixel_tokens.gd")
@@ -45,9 +47,14 @@ var animation_clock: float = 0.0
 var touches: Dictionary = {}
 var was_multitouch: bool = false
 var movement: Dictionary = {}
+var attack_outline: Dictionary = {}
+var danger_cells: Dictionary = {}
+var matchup_pins: Dictionary = {}
+var commander_overlay: Dictionary = {}
 var range_kind: String = "move"
 var target_cells: Array[Vector2i] = []
 var route: Array = []
+var preview_unit_id: int = -1
 var hovered: Vector2i = Vector2i(-1, -1)
 var action_hint: String = "":
 	set(value):
@@ -75,16 +82,17 @@ var _map_height: int = 0
 var _tile_lut: PackedInt32Array = PackedInt32Array()
 var _frame_boxes: Dictionary = {}
 var _range_textures: Dictionary = {}
+var _danger_texture: Texture2D = null
+var _named_boss_ids: Dictionary = {}
 var _acted_layer: Control = null
 var _active_layer: Control = null
 
 
 func _init() -> void:
 	_acted_layer = _create_overlay_layer("ActedUnitsLayer", _draw_acted_layer)
-	var shader := Shader.new()
-	shader.code = ACTED_GRAYSCALE_SHADER
 	var mat := ShaderMaterial.new()
-	mat.shader = shader
+	mat.shader = Shader.new()
+	mat.shader.code = ACTED_GRAYSCALE_SHADER
 	_acted_layer.material = mat
 	_active_layer = _create_overlay_layer("ActiveOverlayLayer", _draw_active_layer)
 
@@ -108,6 +116,11 @@ func _on_mouse_exited() -> void:
 func setup(data: Dictionary, _shared_assets: RefCounted = null) -> void:
 	content = data.duplicate()
 	_build_range_textures()
+	_named_boss_ids.clear()
+	for boss_id: Variant in data.get("rules", {}).get("chapterRules", {}).get(
+		"namedBossSourceIds", []
+	):
+		_named_boss_ids[int(boss_id)] = true
 	_sync_tileset_lut(true)
 	animation_frames.clear()
 	_frame_boxes.clear()
@@ -272,9 +285,13 @@ func rebind_units(data: Dictionary, changed_ids: Array[int]) -> Dictionary:
 	return {"ok": true}
 
 
-# 设置移动或检视范围高亮格集合及颜色语义类型（move / enemy / attack / heal / trade）。
-func set_movement_field(field: Dictionary, kind: String = "move") -> void:
+# 设置移动或检视范围高亮格集合及颜色语义类型（move / enemy / attack / heal / trade），
+# 可选附加移动后攻击边界格 outline（红色外圈）。
+func set_movement_field(
+	field: Dictionary, kind: String = "move", outline: Dictionary = {}
+) -> void:
 	movement = field
+	attack_outline = outline
 	affected_cells.clear()
 	range_kind = kind
 	target_cells.clear()
@@ -297,19 +314,35 @@ func set_action_field(field: Dictionary, targets: Array, kind: String) -> void:
 	_request_redraw()
 
 
-# 预览单位移动折线路径。
-func preview_route(path: Array) -> void:
-	route = path.duplicate()
+# 设置敌方危险区、沙盘破阵标尺与统帅阵线联结叠加数据（传入 null 时保持原值）。
+func set_danger_zone(
+	cells: Variant, pins: Variant = null, commander: Variant = null
+) -> void:
+	if cells is Dictionary:
+		danger_cells = cells
+	if pins is Dictionary:
+		matchup_pins = pins
+	if commander is Dictionary:
+		commander_overlay = commander
 	_request_redraw()
 
 
-# 沿给定格子路径插值播放单位逐格移动动画（读取 timing.tickMillis，每格 2 tick）。
-func play_move(id: int, path: Array) -> void:
+# 预览单位移动折线路径；传入 unit_id >= 0 时在终点格叠加半透明单位虚影。
+func preview_route(path: Array, unit_id: int = -1) -> void:
+	route = path.duplicate()
+	preview_unit_id = unit_id
+	_request_redraw()
+
+
+# 沿给定格子路径插值播放单位逐格移动动画（读取 timing.tickMillis，每格 2 tick，支持倍速）。
+func play_move(id: int, path: Array, speed_scale: float = 1.0) -> void:
 	if path.is_empty():
 		return
-	preview_route(path)
+	preview_route(path, -1)
 	animation_positions[id] = Vector2(path[0])
-	var step_sec: float = 2.0 * float(content.get("timing", {}).get("tickMillis", 65)) / 1000.0
+	var step_sec: float = (
+		2.0 * float(content.get("timing", {}).get("tickMillis", 65)) / 1000.0 / maxf(0.25, speed_scale)
+	)
 	var tween: Tween = create_tween()
 	var step_cb: Callable = func(pos: Vector2) -> void:
 		animation_positions[id] = pos
@@ -322,8 +355,8 @@ func play_move(id: int, path: Array) -> void:
 		tween.kill()
 	animation_positions.erase(id)
 	route.clear()
+	preview_unit_id = -1
 	_request_redraw()
-
 
 # 准备关卡开场演出的隐藏单位、隐藏阵营与初始覆盖站位。
 func prepare_opening(definition: Dictionary) -> void:
@@ -355,12 +388,12 @@ func visible_units() -> Array:
 
 # 清空全部剧情临时隐藏、揭晓、覆盖坐标与震屏偏移。
 func clear_presentation() -> void:
-	presentation_hidden_ids.clear()
-	presentation_hidden_factions.clear()
-	presentation_revealed_ids.clear()
-	presentation_positions.clear()
+	for col: Variant in [
+		presentation_hidden_ids, presentation_hidden_factions, presentation_revealed_ids,
+		presentation_positions, animation_positions, matchup_pins, commander_overlay,
+	]:
+		col.clear()
 	presentation_offset = Vector2.ZERO
-	animation_positions.clear()
 	_request_redraw()
 
 
@@ -413,6 +446,10 @@ func _gui_input(event: InputEvent) -> void:
 				if wheel_cell != hovered:
 					hovered = wheel_cell
 					cell_hovered.emit(hovered)
+		elif event.button_index == MOUSE_BUTTON_RIGHT:
+			if event.pressed and not event.canceled:
+				view.cancel_pointer()
+				right_clicked.emit()
 		elif event.button_index == MOUSE_BUTTON_LEFT:
 			if event.canceled:
 				view.cancel_pointer()
@@ -480,13 +517,19 @@ func _draw() -> void:
 	var tile_px: float = float(ViewportCamera.TILE_PIXELS) * zoom_f
 	var origin: Vector2 = view.screen_at(Vector2.ZERO) + presentation_offset * zoom_f
 	_draw_visible_tiles(origin, tile_px)
+	Overlays.draw_danger_zone(self, danger_cells, _danger_texture, origin, tile_px, zoom_f)
 	_draw_batched_fields(origin, tile_px, zoom_f)
-	if route.size() > 1:
-		var points := PackedVector2Array()
-		for cell: Vector2i in route:
-			points.append(view.screen_at(Vector2(cell) + Vector2(0.5, 0.5)))
-		draw_polyline(points, PixelTokens.BORDER_OUTER, 10.0 * zoom_f)
-		draw_polyline(points, PixelTokens.FACTION_PLAYER.lightened(0.32), 6.0 * zoom_f)
+	var preview_tex: Texture2D = null
+	var preview_box := Rect2()
+	if route.size() > 1 and preview_unit_id >= 0 and animation_frames.has(preview_unit_id):
+		var frames: Array = animation_frames[preview_unit_id]
+		var boxes: Array = _frame_boxes.get(preview_unit_id, [])
+		if not frames.is_empty() and not boxes.is_empty():
+			preview_tex = frames[0]
+			preview_box = boxes[0]
+	Overlays.draw_route_preview(
+		self, route, preview_tex, preview_box, origin, tile_px, zoom_f, view.screen_at
+	)
 
 
 func _draw_visible_tiles(origin: Vector2, tile_px: float) -> void:
@@ -498,7 +541,7 @@ func _draw_visible_tiles(origin: Vector2, tile_px: float) -> void:
 	var max_y: int = mini(_map_height - 1, ceili((size.y - origin.y) / tile_px) - 1)
 	if min_x > max_x or min_y > max_y:
 		return
-	var src_sz := Vector2(float(_tileset_tile_size), float(_tileset_tile_size))
+	var src_sz := Vector2(_tileset_tile_size, _tileset_tile_size)
 	var dst_sz := Vector2(tile_px, tile_px)
 	for y: int in range(min_y, max_y + 1):
 		var row_off: int = y * _map_width
@@ -507,8 +550,8 @@ func _draw_visible_tiles(origin: Vector2, tile_px: float) -> void:
 			var idx: int = _tile_lut[row_off + x]
 			var sx: float = float((idx % _tileset_columns) * _tileset_tile_size)
 			var sy: float = float((idx / _tileset_columns) * _tileset_tile_size)
-			var dst_rect := Rect2(Vector2(origin.x + float(x) * tile_px, dst_y), dst_sz)
-			draw_texture_rect_region(_tileset_texture, dst_rect, Rect2(Vector2(sx, sy), src_sz))
+			var dst := Rect2(Vector2(origin.x + float(x) * tile_px, dst_y), dst_sz)
+			draw_texture_rect_region(_tileset_texture, dst, Rect2(Vector2(sx, sy), src_sz))
 
 
 func _draw_batched_fields(origin: Vector2, tile_px: float, zoom_f: float) -> void:
@@ -531,6 +574,16 @@ func _draw_batched_fields(origin: Vector2, tile_px: float, zoom_f: float) -> voi
 		for cell: Vector2i in movement:
 			var r := Rect2(origin + Vector2(cell) * tile_px + inset, inner_sz)
 			draw_rect(r, border_col, false, border_w)
+	if not attack_outline.is_empty():
+		var atk_tex: Texture2D = _range_textures.get("attack")
+		var atk_border := Color(PixelTokens.HP_LOW.lightened(0.28), 0.85)
+		var atk_inset := Vector2.ONE * zoom_f
+		var atk_inner := Vector2.ONE * float(Constants.TILE_PIXELS - 2) * zoom_f
+		for cell: Vector2i in attack_outline:
+			if atk_tex != null:
+				draw_texture_rect(atk_tex, Rect2(origin + Vector2(cell) * tile_px, tile_sz), false)
+			var ar := Rect2(origin + Vector2(cell) * tile_px + atk_inset, atk_inner)
+			draw_rect(ar, atk_border, false, line_w)
 	if not affected_cells.is_empty():
 		var aoe_fill := Color(PixelTokens.TEXT_WARNING, 0.42)
 		for cell: Vector2i in affected_cells:
@@ -544,11 +597,15 @@ func _draw_acted_layer() -> void:
 	if not content.is_empty():
 		_draw_units_for_layer(_acted_layer, true)
 
-
 func _draw_active_layer() -> void:
 	if content.is_empty():
 		return
+	var zoom_f: float = float(view.zoom)
+	var tile_px: float = float(ViewportCamera.TILE_PIXELS) * zoom_f
+	var origin: Vector2 = view.screen_at(Vector2.ZERO) + presentation_offset * zoom_f
 	_draw_units_for_layer(_active_layer, false)
+	Overlays.draw_matchup_pins(_active_layer, matchup_pins, origin, tile_px, zoom_f)
+	Overlays.draw_commander_links(_active_layer, commander_overlay, origin, tile_px, zoom_f)
 	for cell: Vector2i in target_cells:
 		_draw_cursor(_active_layer, cell, PixelTokens.TEXT_GOLD, false)
 	if selected.x >= 0:
@@ -588,6 +645,7 @@ func _draw_units_for_layer(layer: Control, acted_only: bool) -> void:
 		)
 		var draw_pos: Vector2 = origin + world * tile_px + box.position * zoom_f
 		layer.draw_texture_rect(tex, Rect2(draw_pos, box.size * zoom_f), false)
+		Overlays.draw_unit_indicators(layer, unit, world, origin, tile_px, zoom_f, _named_boss_ids)
 
 
 func _draw_cursor(layer: Control, cell: Vector2i, color: Color, is_target: bool) -> void:
@@ -620,10 +678,8 @@ func _draw_action_hint(layer: Control) -> void:
 	var u: int = PixelTokens.integer_scale(area)
 	var f: Font = PixelTheme.FONT
 	var fsz: int = PixelTokens.font_size("body", u)
-	var panel_w: float = minf(
-		maxf(48.0, area.size.x - float(8 * u)),
-		f.get_string_size(action_hint, 0, -1, fsz).x + float(20 * u)
-	)
+	var text_w: float = f.get_string_size(action_hint, 0, -1, fsz).x + float(20 * u)
+	var panel_w: float = minf(maxf(48.0, area.size.x - float(8 * u)), text_w)
 	var panel_h: float = float(fsz + 12 * u)
 	var panel := Rect2(
 		Vector2(area.get_center().x - panel_w * 0.5, area.position.y + float(4 * u)),
@@ -631,18 +687,10 @@ func _draw_action_hint(layer: Control) -> void:
 	)
 	PixelSurface.draw_surface(layer, panel, "header", maxi(1, u / 2), null, false, true, 0)
 	var ty: float = panel.position.y + (panel_h + f.get_ascent(fsz) - f.get_descent(fsz)) * 0.5
-	layer.draw_string(
-		f,
-		Vector2(panel.position.x + 1.0, ty + 1.0),
-		action_hint,
-		ALIGN_C,
-		panel_w,
-		fsz,
-		PixelTokens.TEXT_SHADOW
-	)
-	layer.draw_string(
-		f, Vector2(panel.position.x, ty), action_hint, ALIGN_C, panel_w, fsz, PixelTokens.TEXT_FOCUS
-	)
+	var pos := Vector2(panel.position.x, ty)
+	var shadow := PixelTokens.TEXT_SHADOW
+	layer.draw_string(f, pos + Vector2.ONE, action_hint, ALIGN_C, panel_w, fsz, shadow)
+	layer.draw_string(f, pos, action_hint, ALIGN_C, panel_w, fsz, PixelTokens.TEXT_FOCUS)
 
 
 func _create_overlay_layer(layer_name: String, draw_callback: Callable) -> Control:
@@ -724,6 +772,8 @@ func _sync_tileset_lut(reload_texture: bool) -> void:
 
 
 func _build_range_textures() -> void:
+	if _danger_texture == null:
+		_danger_texture = Overlays.build_danger_texture()
 	if not _range_textures.is_empty():
 		return
 	var px: int = Constants.TILE_PIXELS

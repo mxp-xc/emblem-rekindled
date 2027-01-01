@@ -14,6 +14,8 @@ const PixelTheme = preload("res://ui/pixel_theme.gd")
 const PixelTokens = preload("res://ui/pixel_tokens.gd")
 const UiAssets = preload("res://ui/ui_assets.gd")
 
+const FAST_FORWARD_SCALE: float = 2.5
+
 var playing: bool = false
 var model: RefCounted
 var _content: Dictionary = {}
@@ -25,6 +27,7 @@ var _hud: Control
 var _participants: Array = []
 var _elapsed: float = 0.0
 var _tick_millis: float = 65.0
+var _fast_forward: bool = false
 var _textures: Dictionary = {}
 
 
@@ -68,6 +71,7 @@ func play(result: Dictionary) -> Dictionary:
 	if not prepared["ok"]:
 		return prepared
 	playing = true
+	_fast_forward = false
 	model = BattleSimulator.new(prepared)
 	_participants = result["participants"]
 	_hud.present(result, true)
@@ -77,15 +81,63 @@ func play(result: Dictionary) -> Dictionary:
 	show()
 	set_process(true)
 	await completed
+	_fast_forward = false
 	hide()
 	return {"ok": true}
+
+
+# 立即将当前独立战斗演出推进至结束帧并完成结算退出（保留全部伤害与成长结果）。
+func skip_to_end() -> void:
+	if not playing or model == null:
+		return
+	var guard: int = 2000
+	while not model.finished and guard > 0:
+		model.advance()
+		guard -= 1
+	_render_frame()
+	playing = false
+	_fast_forward = false
+	set_process(false)
+	completed.emit()
+
+
+# 响应返回键/系统返回：跳过当前独立战斗演出至结算。
+func go_back() -> void:
+	skip_to_end()
+
+
+# 响应键盘输入：按住空格/回车临时加速演出。
+func handle_key(event: InputEventKey) -> bool:
+	if not playing:
+		return false
+	if event.keycode in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER]:
+		_fast_forward = event.pressed
+		return true
+	return false
+
+
+func _gui_input(event: InputEvent) -> void:
+	if not playing:
+		return
+	if event is InputEventMouseButton:
+		if event.button_index == MOUSE_BUTTON_RIGHT and event.pressed and not event.canceled:
+			skip_to_end()
+			accept_event()
+			return
+		if event.button_index == MOUSE_BUTTON_LEFT:
+			_fast_forward = event.pressed and not event.canceled
+			accept_event()
+	elif event is InputEventScreenTouch:
+		_fast_forward = event.pressed and not event.canceled
+		accept_event()
 
 
 func _process(delta: float) -> void:
 	if model == null:
 		set_process(false)
 		return
-	_elapsed += delta * 1000.0
+	var rate: float = FAST_FORWARD_SCALE if _fast_forward else 1.0
+	_elapsed += delta * 1000.0 * rate
 	var advanced: bool = false
 	while _elapsed >= _tick_millis and not model.finished:
 		_elapsed -= _tick_millis
@@ -95,6 +147,7 @@ func _process(delta: float) -> void:
 		_render_frame()
 	if model.finished:
 		playing = false
+		_fast_forward = false
 		set_process(false)
 		completed.emit()
 
