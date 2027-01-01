@@ -100,10 +100,7 @@ var _ctx: RefCounted
 
 # 根据关卡投影内容初始化唯一权威 BattleMap、各领域规则服务及初始在场单位。
 func _init(
-	content: Dictionary,
-	random_source: Callable = Callable(),
-	initialize: bool = true,
-	initialization_context: Variant = null
+	content: Dictionary, random_source: Callable = Callable(), initialize: bool = true
 ) -> void:
 	_ctx = BattleContext.new(random_source)
 	_ctx.chapter_id = content["entry"]["id"]
@@ -141,9 +138,7 @@ func _init(
 	_bind_content(content)
 	if initialize:
 		var initial: Dictionary = (
-			Spawner
-			. new(content, _ctx.combat_rules, _ctx.item_rules, _ctx.roll, initialization_context)
-			. create()
+			Spawner.new(content, _ctx.combat_rules, _ctx.item_rules, _ctx.roll).create()
 		)
 		_ctx.units = initial["units"]
 		_ctx.definitions = initial["definitions"]

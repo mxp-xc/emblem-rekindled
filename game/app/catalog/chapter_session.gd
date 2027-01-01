@@ -16,6 +16,8 @@ const ChapterCatalog = preload("res://app/catalog/chapter_catalog.gd")
 
 
 # 统一开局入口：组合缓存章节目录、内容绑定、初始单位部署或读档恢复，返回 {ok, content, battle}。
+# initialization_context 契约：new / snapshot 来源强制忽略外部传参（防跨档污染）；
+# progress / encounter 来源传 null 时自动通过 DeploymentContext.from_progress 实时推导。
 func open(
 	chapter_path: String,
 	battle_id: String = "",
@@ -25,7 +27,8 @@ func open(
 ) -> Dictionary:
 	if source.size() != 1 or source.keys()[0] not in ["new", "progress", "encounter", "snapshot"]:
 		return SchemaChecks.failure("INVALID_CHAPTER_SOURCE")
-	if not source.has("snapshot") and not DeploymentContext.is_valid(initialization_context):
+	var ignore_context: bool = source.has("snapshot") or source.has("new")
+	if not ignore_context and not DeploymentContext.is_valid(initialization_context):
 		return SchemaChecks.failure("INVALID_DEPLOYMENT_CONTEXT")
 	if source.has("progress") and source["progress"] is Dictionary:
 		var completed_flag: Variant = source["progress"].get("chapterCompleted", false)
@@ -34,17 +37,14 @@ func open(
 			return (
 				SchemaChecks.failure("CHAPTER_ALREADY_COMPLETED") if completed["ok"] else completed
 			)
-	var resolved: Dictionary = _resolve(
-		chapter_path, battle_id, source, null if source.has("snapshot") else initialization_context
-	)
+	var effective_init_context: Variant = null if ignore_context else initialization_context
+	var resolved: Dictionary = _resolve(chapter_path, battle_id, source, effective_init_context)
 	if not resolved["ok"]:
 		return resolved
 	var catalog: RefCounted = resolved["catalog"]
 	var content: Dictionary = resolved["content"]
 	var restored: bool = source.has("snapshot")
-	var battle: RefCounted = BattleSession.new(
-		content, random_source, not restored, null if restored else initialization_context
-	)
+	var battle: RefCounted = BattleSession.new(content, random_source, not restored)
 	if restored:
 		var result: Dictionary = battle.restore_snapshot(source["snapshot"])
 		if not result["ok"]:
@@ -158,8 +158,15 @@ func _resolve(
 	if not ordering["ok"]:
 		return ordering
 	context["partyOrder"] = ordering["ids"]
-	if initialization_context != null:
-		context["initializationContext"] = initialization_context.duplicate(true)
+	var derived_context: Variant = initialization_context
+	if derived_context == null and (source.has("progress") or source.has("encounter")):
+		var progress_value: Variant = source["encounter" if source.has("encounter") else "progress"]
+		if progress_value is Dictionary:
+			derived_context = DeploymentContext.from_progress(
+				progress_value, catalog.rules.get("chapterRules", {}), target_id
+			)
+	if derived_context != null:
+		context["initializationContext"] = derived_context.duplicate(true)
 	var prepare_promotions: bool = source.has("snapshot") or source.has("completed")
 	var projected: Dictionary = catalog.project_battle(target_id, context, prepare_promotions)
 	if not projected["ok"]:

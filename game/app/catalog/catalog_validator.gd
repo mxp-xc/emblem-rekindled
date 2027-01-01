@@ -165,6 +165,35 @@ static func _rules_valid(rules: Dictionary) -> bool:
 	for index: Variant in rules["nodeShopStockIndices"]:
 		if not SchemaChecks.int_in(index, 0, rules["shopStocks"].size() - 1):
 			return false
+	return _chapter_rules_valid(rules.get("chapterRules", {}))
+
+
+static func _chapter_rules_valid(chapter_rules: Variant) -> bool:
+	if not chapter_rules is Dictionary:
+		return false
+	if chapter_rules.has("namedBossSourceIds"):
+		if not chapter_rules["namedBossSourceIds"] is Array:
+			return false
+		for source_id: Variant in chapter_rules["namedBossSourceIds"]:
+			if not SchemaChecks.int_in(source_id, 0, 255):
+				return false
+	if chapter_rules.has("stageLevels"):
+		if not chapter_rules["stageLevels"] is Array:
+			return false
+		for stage_level: Variant in chapter_rules["stageLevels"]:
+			if not SchemaChecks.int_in(stage_level, 1, Constants.MAX_LEVEL):
+				return false
+	if chapter_rules.has("battleStageLevels"):
+		if not chapter_rules["battleStageLevels"] is Dictionary:
+			return false
+		for battle_key: Variant in chapter_rules["battleStageLevels"]:
+			if (
+				not SchemaChecks.non_empty_string(battle_key)
+				or not SchemaChecks.int_in(
+					chapter_rules["battleStageLevels"][battle_key], 1, Constants.MAX_LEVEL
+				)
+			):
+				return false
 	return true
 
 

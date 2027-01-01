@@ -6,7 +6,6 @@ const ChapterCatalog = preload("res://app/catalog/chapter_catalog.gd")
 const ChapterSession = preload("res://app/catalog/chapter_session.gd")
 const BattleSession = preload("res://gameplay/battle_session.gd")
 const ChapterStatistics = preload("res://gameplay/chapter_statistics.gd")
-const DeploymentContext = preload("res://gameplay/deployment_context.gd")
 const WorldSession = preload("res://gameplay/world_session.gd")
 const SaveStore = preload("res://persistence/save_store.gd")
 const SettingsStore = preload("res://persistence/settings_store.gd")
@@ -65,7 +64,6 @@ var world_session: WorldSession
 var _cfg: Config
 var _content: Dictionary = {}
 var _battle: BattleSession
-var _deployment_context: Variant = null
 var _slot_operation: String = "load"
 var _played_seconds: float = -1.0
 var _world_transitioning: bool = false
@@ -84,16 +82,6 @@ func rebind(next_content: Dictionary, next_battle: BattleSession) -> void:
 	_content = next_content
 	_battle = next_battle
 	world_session = WorldSession.new(next_content["rules"])
-
-
-# 累计正式队伍跨关部署上下文（保留未上场/已培养角色的持久化属性）。
-func accumulate_deployment_context(party: Array) -> void:
-	_deployment_context = DeploymentContext.accumulate(_deployment_context, party)
-
-
-# 返回当前会话记录的部署上下文（用于新开局或下一关开局传入 ChapterSession.open）。
-func deployment_context() -> Variant:
-	return _deployment_context
 
 
 # 设置当前游玩计时（秒，负数表示未记录）。
@@ -311,7 +299,6 @@ func load_continue_game() -> void:
 	if result["ok"]:
 		_cfg.adopt_content.call(result["content"], result.get("battle"))
 		if result.has("progress"):
-			accumulate_deployment_context(result["progress"]["party"])
 			_played_seconds = float(result["progress"].get("elapsedMinutes", -1)) * 60.0
 			await show_completed_progress(result["progress"])
 		else:
@@ -397,7 +384,6 @@ func accept_save_slot(slot: int) -> void:
 		return
 	_played_seconds = float(result["progress"].get("elapsedMinutes", -1)) * 60.0
 	_cfg.adopt_content.call(result["content"], null)
-	accumulate_deployment_context(result["progress"]["party"])
 	await show_completed_progress(result["progress"])
 
 
@@ -427,11 +413,7 @@ func _enter_next_story_battle(node_id: int, travel_path: Array) -> void:
 		await _cfg.world_map_screen.show_world_notice("这一关卡内容尚在制作，当前进度已保留。")
 		return
 	var opened: Dictionary = ChapterSession.new().open(
-		_content["entry"]["chapterPath"],
-		next_id,
-		{"progress": world_progress},
-		Callable(),
-		_deployment_context
+		_content["entry"]["chapterPath"], next_id, {"progress": world_progress}
 	)
 	if not opened["ok"]:
 		push_error(str(opened))
@@ -464,11 +446,7 @@ func _enter_world_encounter(node: int, class_id: int) -> void:
 
 func _open_world_battle(battle_id: String, progress: Dictionary, bonus: bool) -> void:
 	var opened: Dictionary = ChapterSession.new().open(
-		_content["entry"]["chapterPath"],
-		battle_id,
-		{"encounter": progress},
-		Callable(),
-		_deployment_context
+		_content["entry"]["chapterPath"], battle_id, {"encounter": progress}
 	)
 	if not opened["ok"]:
 		push_error(str(opened))

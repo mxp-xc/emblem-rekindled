@@ -201,14 +201,12 @@ func enter_battle_opening(
 	return await battle_director.play_opening()
 
 
-# 战局胜利结算后的唯一收口：累计游玩时长与部署上下文、播放章末评定并切换至世界大地图。
+# 战局胜利结算后的唯一收口：累计游玩时长、播放章末评定并切换至世界大地图。
 func handle_battle_outcome(completed: Dictionary, encounter: bool) -> void:
 	var progress: Dictionary = completed["progress"].duplicate(true)
 	var minutes: int = world.play_minutes()
 	if minutes >= 0:
 		progress["elapsedMinutes"] = minutes
-	if not completed.get("alreadyComplete", false):
-		world.accumulate_deployment_context(progress["party"])
 	if progress.get("chapterCompleted", false) and not encounter:
 		battle_field_active = false
 		input_router.sync_map_occlusion()
@@ -296,7 +294,7 @@ func start_new_game() -> void:
 	if not title_screen.visible or title_screen.prologue.visible:
 		return
 	var first: Dictionary = ChapterSession.new().open(
-		content["entry"]["chapterPath"], "", {"new": true}, Callable(), world.deployment_context()
+		content["entry"]["chapterPath"], "", {"new": true}
 	)
 	if not first["ok"]:
 		push_error(str(first["error"]))

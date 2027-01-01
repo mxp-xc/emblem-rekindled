@@ -8,6 +8,9 @@ const Enums = preload("res://core/domain_enums.gd")
 const Deployment = preload("res://gameplay/deployment_binder.gd")
 
 const INITIAL_NOISE: Array[int] = [3, 2, 2, 2, 2, 5, 2, 0]
+const BOSS_GROWTH_MULTIPLIER: int = 2
+const BOSS_MAX_HP_BONUS: int = 20
+const BOSS_PROFICIENCY_PER_LEVEL: int = 5
 
 var _content: Dictionary
 var _combat: RefCounted
@@ -22,22 +25,14 @@ var _stat_caps: Dictionary
 var _chapter_id: String
 var _battle_id: String
 var _temp_start: int
-var _initialization_context: Variant
 
 
-# 绑定关卡投影内容、规则对象与可选的首领战力继承上下文。
-func _init(
-	content: Dictionary,
-	combat: RefCounted,
-	inventory: RefCounted,
-	roll: Callable,
-	initialization_context: Variant = null
-) -> void:
+# 绑定关卡投影内容、规则对象与随机源。
+func _init(content: Dictionary, combat: RefCounted, inventory: RefCounted, roll: Callable) -> void:
 	_content = content
 	_combat = combat
 	_inventory = inventory
 	_random_source = roll
-	_initialization_context = initialization_context
 	_map_width = int(content["map"]["width"])
 	_map_height = int(content["map"]["height"])
 	_stat_caps = content["rules"]["statCaps"]
@@ -185,7 +180,9 @@ func _initialize_unit(
 			current["attributes"][stat] = int(values[stat])
 	current["hp"] = current["maxHp"]
 	if _combat.is_named_boss(current):
-		_apply_boss_scaling(current)
+		current["proficiency"] = mini(
+			Constants.MAX_PROFICIENCY, int(current["level"]) * BOSS_PROFICIENCY_PER_LEVEL
+		)
 	_inventory.auto_equip(current)
 
 
@@ -196,9 +193,12 @@ func _compute_initial_stats(current: Dictionary, spawn: Dictionary) -> Dictionar
 	var base: Dictionary = _base_stats[int(spawn["baseTemplateId"])]
 	var growth: Dictionary = _growth_rates[int(spawn["initialGrowthTemplateId"])]
 	var initial_weapon: Dictionary = _combat.item_definition(int(spawn.get("initialWeaponId", 0)))
+	var is_boss: bool = _combat.is_named_boss(current)
 	for index: int in range(Constants.STAT_ORDER.size()):
 		var stat: String = Constants.STAT_ORDER[index]
-		var value: int = int(base[stat]) + int(float(growth[stat]) * int(current["level"]) / 100.0)
+		# 具名 Boss 复用普通杂兵成长模板，自身成长率倍率加成以保持压迫感同时严守兵种弱点。
+		var growth_rate: int = int(growth[stat]) * (BOSS_GROWTH_MULTIPLIER if is_boss else 1)
+		var value: int = int(base[stat]) + int(float(growth_rate) * int(current["level"]) / 100.0)
 		if int(current["faction"]) != Enums.Faction.PLAYER:
 			var noise: int = INITIAL_NOISE[index]
 			if (
@@ -207,45 +207,12 @@ func _compute_initial_stats(current: Dictionary, spawn: Dictionary) -> Dictionar
 			):
 				noise = 0
 			value += int(_random_source.call(noise + 1))
-		if stat == "maxHp" and _combat.is_named_boss(current):
-			value += 20
+		if stat == "maxHp" and is_boss:
+			value += BOSS_MAX_HP_BONUS
 		if value < 0 or value > int(_stat_caps[stat]):
 			value = int(_stat_caps[stat])
 		values[stat] = value
 	return values
-
-
-func _apply_boss_scaling(current: Dictionary) -> void:
-	for stat: String in Constants.STAT_ORDER:
-		if stat == "move":
-			continue
-		if stat == "maxHp":
-			var target: int = (
-				int(_initialization_context["maxHp"])
-				if _initialization_context != null
-				else int(current[stat])
-			)
-			current[stat] = mini(
-				Constants.BOSS_STAT_CAP,
-				int(current[stat]) + (maxi(0, target - int(current[stat])) >> 1)
-			)
-		else:
-			var value: int = int(current["attributes"][stat])
-			var target: int = (
-				int(_initialization_context["attributes"][stat])
-				if _initialization_context != null
-				else value
-			)
-			current["attributes"][stat] = mini(
-				Constants.BOSS_STAT_CAP, value + (maxi(0, target - value) >> 1)
-			)
-	var proficiency: int = int(current["proficiency"])
-	var difference: int = (
-		maxi(0, int(_initialization_context["maxProficiency"]) - int(proficiency / 10))
-		if _initialization_context != null
-		else 0
-	)
-	current["proficiency"] = mini(Constants.MAX_PROFICIENCY, proficiency + (difference >> 1) * 10)
 
 
 func _add_initial_item(current: Dictionary, template_id: int) -> void:
