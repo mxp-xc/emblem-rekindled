@@ -401,9 +401,7 @@ func set_menu_visible(value: bool) -> void:
 
 # 响应视口尺寸与移动安全区变更，统一刷新安全区、像素主题倍率与所有界面排布。
 func layout_all() -> void:
-	if map == null or title_screen == null or save_slots == null:
-		return
-	if world_map_screen == null or world_inventory_screen == null:
+	if map == null or title_screen == null or save_slots == null or world_inventory_screen == null:
 		return
 	var safe := Rect2(Vector2.ZERO, size)
 	if OS.has_feature("android") or OS.has_feature("ios"):
@@ -427,12 +425,14 @@ func layout_all() -> void:
 	phase_banner.set_safe_area(safe)
 	opening_commander.set_safe_area(safe)
 	var hud_h: float = maxf(52.0, 45.0 * minf(safe.size.x / 240.0, safe.size.y / 320.0))
-	map_hud.size = Vector2(safe.size.x, hud_h)
+	var bottom_bleed: float = maxf(0.0, size.y - safe.end.y)
+	map_hud.set_bottom_bleed(bottom_bleed)
+	map_hud.size = Vector2(safe.size.x, hud_h + bottom_bleed)
 	map_hud.position = Vector2(safe.position.x, safe.end.y - hud_h)
 	var bar_h: float = BattleStatusBar.preferred_height(safe)
-	var top_h: float = bar_h if battle_field_active else 0.0
-	var play_h: float = safe.size.y - top_h - (hud_h if map_hud.visible else 0.0)
-	map.set_play_area(Rect2(safe.position + Vector2(0, top_h), Vector2(safe.size.x, play_h)))
+	var play_top: float = (safe.position.y + bar_h) if battle_field_active else 0.0
+	var play_h: float = maxf(1.0, ((safe.end.y - hud_h) if map_hud.visible else size.y) - play_top)
+	map.set_play_area(Rect2(Vector2(safe.position.x, play_top), Vector2(safe.size.x, play_h)))
 	var btn_h: float = maxf(PixelTokens.MIN_TOUCH_PX, bar_h - 4.0)
 	menu_button.add_theme_font_size_override("font_size", PixelTokens.font_size("body", _px_scale))
 	menu_button.add_theme_constant_override("icon_max_width", 22)
@@ -467,7 +467,7 @@ func layout_overlays(force: bool = false) -> void:
 	_full_screen_menu = full_screen
 	map_hud.position.x = area.position.x
 	map_hud.size.x = area.size.x
-	battle_status_bar.set_content_area(area, BattleStatusBar.preferred_height(safe))
+	battle_status_bar.set_content_area(area, BattleStatusBar.preferred_height(safe), safe.position.y)
 	menu_button.position.x = area.end.x - menu_button.size.x - 8.0
 	for screen: Control in [
 		unit_information, item_actions, exchange_screen, target_selection, battle_view

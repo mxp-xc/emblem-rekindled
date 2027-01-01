@@ -31,6 +31,7 @@ var _danger_active: bool = false
 var _show_danger: bool = false
 var _place_name: String = ""
 var _last_actor_id: int = -1
+var _bottom_bleed: float = 0.0
 
 
 # 初始化或原地重绑底部 HUD 数据、共享 UiAssets 与 TileSet 缩略图源。
@@ -143,10 +144,21 @@ func set_danger_active(active: bool, show_toggle: bool) -> void:
 	queue_redraw()
 
 
+# 设置底部延伸高度（覆盖移动设备手势条/底部安全区，内容仍保留在安全区内）。
+func set_bottom_bleed(bleed: float) -> void:
+	var next_bleed: float = maxf(0.0, bleed)
+	if is_equal_approx(_bottom_bleed, next_bleed):
+		return
+	_bottom_bleed = next_bleed
+	_layout()
+	queue_redraw()
+
+
 func _layout() -> void:
 	if _name == null or _hp_bar == null or size.y <= 0.0:
 		return
-	var factor: float = maxf(1.0, size.y / 45.0)
+	var content_h: float = maxf(45.0, size.y - _bottom_bleed)
+	var factor: float = maxf(1.0, content_h / 45.0)
 	var u: int = maxi(1, roundi(factor))
 	_hp_bar.set_px_scale(u)
 	var danger_reserve: float = 12.0
@@ -158,14 +170,14 @@ func _layout() -> void:
 			_danger_button.add_theme_font_size_override("font_size", d_fsz)
 			var txt_w: float = PixelTheme.FONT.get_string_size("警戒区", 0, -1, d_fsz).x
 			var btn_w: float = clampf(txt_w + 26.0, 88.0, 112.0)
-			var btn_h: float = clampf(size.y * 0.58, 36.0, 44.0)
+			var btn_h: float = clampf(content_h * 0.58, 36.0, 44.0)
 			var pad_r: float = maxf(10.0, float(5 * u))
 			_danger_rect = Rect2(
-				Vector2(size.x - pad_r - btn_w, floorf((size.y - btn_h) * 0.5)),
+				Vector2(size.x - pad_r - btn_w, floorf((content_h - btn_h) * 0.5)),
 				Vector2(btn_w, btn_h)
 			)
 			_danger_button.position = Vector2(_danger_rect.position.x, 0.0)
-			_danger_button.size = Vector2(_danger_rect.size.x, size.y)
+			_danger_button.size = Vector2(_danger_rect.size.x, content_h)
 			_danger_button.alignment = HORIZONTAL_ALIGNMENT_CENTER
 			danger_reserve = btn_w + pad_r + 12.0
 		else:
@@ -175,7 +187,7 @@ func _layout() -> void:
 		_name.add_theme_font_size_override("font_size", place_sz)
 		_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		_name.position = Vector2(0.0, 5.0 * factor)
-		_name.size = Vector2(size.x, maxf(0.0, size.y - 5.0 * factor))
+		_name.size = Vector2(size.x, maxf(0.0, content_h - 5.0 * factor))
 	elif not actor.is_empty():
 		var name_sz: int = PixelTokens.font_size("body", u)
 		_name.add_theme_font_size_override("font_size", name_sz)
@@ -192,7 +204,8 @@ func _layout() -> void:
 func _draw() -> void:
 	if size.x <= 0.0 or size.y <= 0.0:
 		return
-	var factor: float = maxf(1.0, size.y / 45.0)
+	var content_h: float = maxf(45.0, size.y - _bottom_bleed)
+	var factor: float = maxf(1.0, content_h / 45.0)
 	var u: int = maxi(1, roundi(factor))
 	var is_enemy: bool = int(actor.get("faction", -1)) == DomainEnums.Faction.ENEMY
 	draw_rect(Rect2(Vector2.ZERO, size), PixelTokens.BG_HEADER)
@@ -230,10 +243,11 @@ func _draw() -> void:
 
 
 func _draw_unit_hud(factor: float, u: int) -> void:
+	var content_h: float = maxf(45.0, size.y - _bottom_bleed)
 	var stripe_col: Color = PixelTokens.faction_color(int(actor.get("faction", 0)))
 	var stripe_rect := Rect2(
 		Vector2(4.0 * factor, 6.0 * factor),
-		Vector2(maxf(3.0, 2.5 * factor), maxf(8.0, size.y - 12.0 * factor))
+		Vector2(maxf(3.0, 2.5 * factor), maxf(8.0, content_h - 12.0 * factor))
 	)
 	draw_rect(stripe_rect, stripe_col)
 	var lv_text: String = "Lv.%d" % int(actor.get("level", 1))

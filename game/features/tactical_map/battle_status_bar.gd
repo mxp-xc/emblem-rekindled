@@ -14,6 +14,7 @@ var _ready_count: int = 0
 var _total_count: int = 0
 var _px_scale: int = 2
 var _turn_rect: Rect2 = Rect2()
+var _top_bleed: float = 0.0
 
 
 func _init() -> void:
@@ -48,13 +49,15 @@ func present(readiness: Dictionary, _danger_active: bool = false) -> void:
 	queue_redraw()
 
 
-# 按战场渲染宽度与顶栏高度定位独立顶栏并同步像素缩放倍率。
-func set_content_area(area: Rect2, bar_height: float = 0.0) -> void:
+# 按战场渲染宽度与顶栏高度定位独立顶栏并同步像素缩放倍率；top_bleed 用于将顶栏底色延伸覆盖至刘海/挖孔区顶部。
+func set_content_area(area: Rect2, bar_height: float = 0.0, top_bleed: float = 0.0) -> void:
 	if not area.has_area():
 		return
 	_px_scale = maxi(1, PixelTokens.integer_scale(area))
-	position = area.position
-	size = Vector2(area.size.x, bar_height if bar_height > 0.0 else preferred_height(area))
+	_top_bleed = maxf(0.0, top_bleed)
+	var content_h: float = bar_height if bar_height > 0.0 else preferred_height(area)
+	position = Vector2(area.position.x, area.position.y - _top_bleed)
+	size = Vector2(area.size.x, content_h + _top_bleed)
 	_layout()
 	queue_redraw()
 
@@ -94,18 +97,19 @@ func _layout() -> void:
 	if _turn_button == null or size.x <= 0.0:
 		return
 	var u: int = maxi(1, _px_scale)
-	var content_h: float = maxf(28.0, size.y - 1.0)
+	var content_top: float = _top_bleed
+	var content_h: float = maxf(28.0, size.y - content_top - 1.0)
 	var fsz: int = PixelTokens.font_size("body", u)
 	var pad_x: float = maxf(10.0, float(5 * u))
 	var btn_h: float = clampf(content_h - 12.0, 28.0, content_h - 8.0)
-	var btn_y: float = floorf((content_h - btn_h) * 0.5)
+	var btn_y: float = content_top + floorf((content_h - btn_h) * 0.5)
 	_turn_button.add_theme_font_size_override("font_size", fsz)
 	var turn_text_w: float = PixelTheme.FONT.get_string_size(_turn_button.text, 0, -1, fsz).x
 	var right_reserve: float = maxf(112.0, float(46 * u))
 	var turn_w: float = clampf(turn_text_w + float(18 * u), 112.0, maxf(112.0, size.x - right_reserve))
 	_turn_rect = Rect2(Vector2(pad_x, btn_y), Vector2(turn_w, btn_h))
 	var hit_h: float = maxf(PixelTokens.MIN_TOUCH_PX, content_h)
-	var hit_y: float = floorf((content_h - hit_h) * 0.5)
+	var hit_y: float = content_top + floorf((content_h - hit_h) * 0.5)
 	_turn_button.position = Vector2(_turn_rect.position.x + float(5 * u), hit_y)
 	_turn_button.size = Vector2(_turn_rect.size.x - float(5 * u), hit_h)
 	_turn_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
