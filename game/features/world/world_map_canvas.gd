@@ -68,11 +68,10 @@ func bind_assets(content: Dictionary, assets: UiAssets, res_dir: String, base_di
 # 绑定外部注入的遭遇战敌人待机动画帧。
 func bind_encounter(marker: Variant, animation_def: Dictionary = {}) -> void:
 	world_encounter = marker.duplicate(true) if marker is Dictionary else null
-	_encounter_frames = (
-		_bind_animation_frames(animation_def)
-		if world_encounter is Dictionary and not animation_def.is_empty()
-		else []
-	)
+	if world_encounter is Dictionary and not animation_def.is_empty():
+		_encounter_frames = _bind_animation_frames(animation_def)
+	else:
+		_encounter_frames.clear()
 	queue_redraw()
 
 

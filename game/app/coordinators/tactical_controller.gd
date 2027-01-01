@@ -115,6 +115,12 @@ func on_cell_selected(cell: Vector2i) -> void:
 		cancel_selection()
 		return
 	if clicked == selected_unit and clicked >= 0:
+		if (
+			not choosing_destination
+			and _cfg.map.movement.is_empty()
+			and "cancel_move" not in _battle.actions_for(selected_unit)
+		):
+			_select_cell_unit(cell, clicked)
 		return
 	if choosing_destination and clicked < 0:
 		await _commit_move(cell)

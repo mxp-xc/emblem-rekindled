@@ -285,8 +285,29 @@ func save_battle() -> bool:
 		push_error(result["error"])
 		_cfg.menu_layer.set_notice("当前进度无法保存，请完成行动后重试。")
 		return false
+	_cfg.menu_layer.set_load_available(true)
 	_cfg.menu_layer.set_notice("进度已保存。", true)
 	return true
+
+
+# 从战场系统菜单读取当前中断续玩存档，恢复对应战局或世界大地图进度。
+func load_saved_progress() -> void:
+	if bool(_cfg.is_busy.call()):
+		return
+	var envelope: Dictionary = _cfg.save_store.read_raw()
+	var result: Dictionary = ChapterSession.new().hydrate_save(envelope)
+	if result["ok"]:
+		_cfg.menu_layer.hide()
+		_cfg.adopt_content.call(result["content"], result.get("battle"))
+		if result.has("progress"):
+			_played_seconds = float(result["progress"].get("elapsedMinutes", -1)) * 60.0
+			await show_completed_progress(result["progress"])
+		else:
+			_played_seconds = float(result.get("elapsedMinutes", -1)) * 60.0
+			_cfg.resume_battle.call(result["battle"])
+	else:
+		push_error(str(result.get("error", "LOAD_FAILED")))
+		_cfg.menu_layer.set_notice("存档无法读取，当前进度已保留。")
 
 
 # 从中断续玩存档恢复战局或世界进度（经 SaveStore.read_raw + ChapterSession.hydrate_save）。

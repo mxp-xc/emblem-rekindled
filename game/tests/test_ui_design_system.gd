@@ -111,6 +111,15 @@ func _test_primitives_and_shared_components(
 	var tabs: Control = PixelTabStrip.new()
 	tabs.set_pages(["常规", "辅助"], 0)
 	tabs.step_page(1)
+	for scale: int in [1, 2, 3]:
+		var heading_sz: int = PixelTokens.font_size("heading", scale)
+		var min_no_overlap: float = (
+			float(2 * scale) + PixelTabStrip.FONT.get_height(heading_sz) + float(8 * scale)
+		)
+		t.expect(
+			PixelTabStrip.preferred_height(scale) >= min_no_overlap,
+			"PixelTabStrip 在 %dx 倍率下为标题与页签圆点预留不重叠高度" % scale
+		)
 	tabs.free()
 
 	var stepper: Control = PixelStepper.new()

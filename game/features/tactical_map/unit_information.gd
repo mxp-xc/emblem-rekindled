@@ -411,7 +411,7 @@ func _layout() -> void:
 	for ctrl: Control in [_header_surface, _tab_strip, _hp_bar, _softkeys]:
 		ctrl.call("set_px_scale", u)
 	var header_h: float = 54.0 * factor
-	var tab_h: float = maxf(PixelTokens.MIN_TOUCH_PX, float(19 * u))
+	var tab_h: float = PixelTabStrip.preferred_height(u)
 	var bar_h: float = maxf(PixelTokens.SOFTKEY_BAR_MIN_HEIGHT, float(18 * u))
 	var detail_h: float = 45.0 * factor if detail_visible else 0.0
 	_header_surface.position = area.position

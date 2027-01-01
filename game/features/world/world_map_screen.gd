@@ -1,5 +1,5 @@
 # 世界大地图纯表现与交互界面（从原巨石 story_player.gd 中独立拆出）。
-# 职责：组合 WorldMapCanvas 地图渲染与视口手势子控件，编排底部据点信息卡、PixelSoftkeyBar、
+# 职责：组合 WorldMapCanvas 地图渲染与视口手势子控件，编排底部据点信息卡、
 # PixelRowButton 据点菜单、通关引导对白及脏帧重绘时钟；浮层避让 SafeViewportBox 安全区，零 gameplay/ 依赖。
 extends Control
 
@@ -21,7 +21,6 @@ const PixelTokens = preload("res://ui/pixel_tokens.gd")
 const SafeViewportBox = preload("res://ui/layout/safe_viewport_box.gd")
 const UiAssets = preload("res://ui/ui_assets.gd")
 const PixelRowButton = preload("res://ui/primitives/pixel_row_button.gd")
-const PixelSoftkeyBar = preload("res://ui/primitives/pixel_softkey_bar.gd")
 const PixelSurface = preload("res://ui/primitives/pixel_surface.gd")
 
 var world_active: bool = false
@@ -37,7 +36,6 @@ var _assets: UiAssets
 var _safe_box: SafeViewportBox
 var _canvas: WorldMapCanvas
 var _menu_surface: PixelSurface
-var _softkeys: PixelSoftkeyBar
 var _safe_area: Rect2 = Rect2()
 var _hud_rect: Rect2 = Rect2()
 var _px_scale: int = 3
@@ -74,7 +72,6 @@ func setup(content: Dictionary, shared_assets: UiAssets = null) -> void:
 		var step_sec: float = _canvas.bind_assets(content, _assets, res_dir, base_dir)
 		_idle_ticks.y = maxi(1, roundi(step_sec / _tick_seconds))
 		_menu_surface.bind_assets(_assets)
-		_softkeys.bind_assets(_assets)
 		for child: Node in choices.get_children():
 			if child.has_method("bind_assets"):
 				child.bind_assets(_assets)
@@ -106,21 +103,13 @@ func setup(content: Dictionary, shared_assets: UiAssets = null) -> void:
 	dialogue = MessagePanel.new()
 	add_child(dialogue)
 	dialogue.setup(content)
-	_softkeys = PixelSoftkeyBar.new()
-	_softkeys.bind_assets(_assets)
-	for btn: Button in _softkeys.buttons():
-		btn.focus_mode = Control.FOCUS_NONE
-	_softkeys.primary_pressed.connect(advance)
-	_softkeys.secondary_pressed.connect(func() -> void: handle_wheel(1))
-	_softkeys.back_pressed.connect(go_back)
-	add_child(_softkeys)
 	gui_input.connect(_handle_pointer_input)
 	resized.connect(_layout)
 	_layout()
 	hide()
 
 
-# 更新系统移动安全区，重排地图视口、底部据点信息栏、菜单浮层与软键栏。
+# 更新系统移动安全区，重排地图视口、底部据点信息栏与菜单浮层。
 func set_safe_area(area: Rect2) -> void:
 	if _safe_area != area:
 		_safe_area = area
@@ -164,7 +153,7 @@ func show_world(
 	_sync_canvas_state()
 	_layout()
 	_configure_world_view(true)
-	_sync_softkeys()
+	queue_redraw()
 	_canvas.queue_redraw()
 	if guidance and next_id >= 0:
 		var msg := "进度已保留。菜单可记录、读取存档；已亮起的地点是队伍的下一目标。"
@@ -184,7 +173,7 @@ func show_world(
 		visible_world_nodes.append(next_id)
 	world_ready = true
 	_sync_canvas_state()
-	_sync_softkeys()
+	queue_redraw()
 	if guidance:
 		_show_world_menu()
 	_canvas.queue_redraw()
@@ -195,12 +184,12 @@ func show_world_notice(text: String) -> void:
 	var restore_menu: bool = is_menu_open() and not _choice_active
 	choices.hide()
 	_menu_surface.hide()
-	_sync_softkeys()
+	queue_redraw()
 	await _speak({"sourceTextIndex": -1, "text": text}, "", "narration")
 	if restore_menu:
 		_show_world_menu()
 	else:
-		_sync_softkeys()
+		queue_redraw()
 
 
 # 由 WorldController 注入或清除大地图随机遭遇标记及对应的敌人地图待机动画定义。
@@ -221,7 +210,7 @@ func confirm_travel(node_id: int) -> bool:
 	var place := str(_content["story"]["world"]["nodes"][node_id]["name"])
 	var res: int = await _choose([{"id": 1, "label": "前往" + place}, {"id": 0, "label": "返回"}])
 	_choice_active = false
-	_sync_softkeys()
+	queue_redraw()
 	return res == 1
 
 
@@ -233,7 +222,7 @@ func confirm_bonus_battle() -> bool:
 	if res != 1:
 		_show_world_menu()
 	else:
-		_sync_softkeys()
+		queue_redraw()
 	return res == 1
 
 
@@ -244,7 +233,7 @@ func travel_along(waypoints: Array, enter_battle: bool = true, stop_node: int = 
 	choices.hide()
 	_menu_surface.hide()
 	_canvas.cancel_pointer()
-	_sync_softkeys()
+	queue_redraw()
 	var nodes: Array = _content["story"]["world"]["nodes"]
 	var interrupted: bool = false
 	for raw_wp: Variant in waypoints:
@@ -281,7 +270,7 @@ func travel_along(waypoints: Array, enter_battle: bool = true, stop_node: int = 
 	else:
 		world_ready = true
 		_sync_canvas_state()
-		_sync_softkeys()
+		queue_redraw()
 	return {"ok": true, "node": _current_node_id, "interrupted": interrupted}
 
 
@@ -300,7 +289,7 @@ func leave_world() -> void:
 		choices.hide()
 		_menu_surface.hide()
 		dialogue.hide()
-	_sync_softkeys()
+	queue_redraw()
 	hide()
 
 
@@ -312,7 +301,7 @@ func close_menu() -> void:
 	if choices != null:
 		choices.hide()
 		_menu_surface.hide()
-	_sync_softkeys()
+	queue_redraw()
 
 
 # 返回世界据点操作菜单或出行确认框当前是否处于打开状态。
@@ -486,30 +475,6 @@ func _configure_world_view(force: bool = false) -> void:
 		world_focus_completed.emit()
 
 
-func _sync_softkeys() -> void:
-	if _softkeys == null:
-		return
-	if dialogue != null and dialogue.visible:
-		_softkeys.configure_primary("继续", true, true)
-		_softkeys.configure_secondary("", false, false)
-		_softkeys.configure_back("", false, false)
-	elif is_menu_open():
-		_softkeys.configure_primary("确认", true, true)
-		_softkeys.configure_secondary("", false, false)
-		_softkeys.configure_back("返回", true, true)
-	elif world_active and world_ready:
-		var on_cur: bool = selected_world_node == _current_node_id
-		var multi: bool = visible_world_nodes.size() > 1
-		_softkeys.configure_primary("据点菜单" if on_cur else "前往据点", true, true)
-		_softkeys.configure_secondary("切换据点", multi, multi)
-		_softkeys.configure_back("回驻地", not on_cur, not on_cur)
-	else:
-		_softkeys.configure_primary("", false, false)
-		_softkeys.configure_secondary("", false, false)
-		_softkeys.configure_back("", false, false)
-	queue_redraw()
-
-
 func _speak(line: Dictionary, heading: String, tone: String, portrait_right: bool = false) -> void:
 	var sid: Variant = line.get("speakerId")
 	var speakers: Dictionary = _content.get("story", {}).get("speakers", {})
@@ -527,11 +492,9 @@ func _speak(line: Dictionary, heading: String, tone: String, portrait_right: boo
 		final_tone,
 		portrait_right
 	)
-	_sync_softkeys()
 	_layout()
 	await dialogue.completed
 	dialogue.hide()
-	_sync_softkeys()
 	_layout()
 
 
@@ -540,7 +503,7 @@ func _choose(option_items: Array) -> int:
 	var result: int = await choice_selected
 	choices.hide()
 	_menu_surface.hide()
-	_sync_softkeys()
+	queue_redraw()
 	return result
 
 
@@ -573,7 +536,6 @@ func _rebuild_menu_rows(items: Array, is_choice: bool) -> void:
 		choices.add_child(row)
 	choices.show()
 	_menu_surface.show()
-	_sync_softkeys()
 	_layout()
 	NavigableView.grab_first_enabled(choices.get_children())
 
@@ -581,7 +543,7 @@ func _rebuild_menu_rows(items: Array, is_choice: bool) -> void:
 func _focus_world_node(id: int) -> void:
 	selected_world_node = id
 	_sync_canvas_state()
-	_sync_softkeys()
+	queue_redraw()
 	var before: Vector2 = _canvas.camera.center
 	var cell: Array = _content["story"]["world"]["nodes"][id]["position"]
 	_canvas.camera.focus_cell(Vector2i(int(cell[0]), int(cell[1])))
@@ -624,6 +586,10 @@ func _handle_pointer_input(event: InputEvent) -> void:
 				if not event.canceled:
 					go_back()
 		return
+	if (is_touch or is_click) and _hud_rect.has_point(event.position):
+		if not event.pressed and not event.canceled:
+			advance()
+		return
 	var picked: Vector2i = _canvas.handle_pointer(event)
 	if picked.x >= 0:
 		_select_world_cell(picked)
@@ -638,21 +604,25 @@ func _layout() -> void:
 	_px_scale = PixelTokens.integer_scale(area)
 	var u: int = maxi(1, _px_scale)
 	_menu_surface.set_px_scale(u)
-	_softkeys.set_px_scale(u)
-	var bar_h: float = minf(
-		maxf(PixelTokens.SOFTKEY_BAR_MIN_HEIGHT, float(18 * u)), area.size.y * 0.17
+	var cap_sz: int = PixelTokens.font_size("caption", u)
+	var head_sz: int = PixelTokens.font_size("heading", u)
+	var pad_y: float = float(5 * u)
+	var row_gap: float = float(2 * u)
+	var min_hud_h: float = (
+		pad_y * 2.0
+		+ PixelTheme.FONT.get_height(cap_sz)
+		+ row_gap
+		+ PixelTheme.FONT.get_height(head_sz)
 	)
-	_softkeys.position = Vector2(area.position.x, area.end.y - bar_h)
-	_softkeys.size = Vector2(area.size.x, bar_h)
-	var hud_h: float = clampf(float(28 * u), 36.0, area.size.y * 0.16)
+	var hud_h: float = minf(maxf(min_hud_h, float(38 * u)), area.size.y * 0.22)
 	_hud_rect = Rect2(
-		Vector2(area.position.x, _softkeys.position.y - hud_h), Vector2(area.size.x, hud_h)
+		Vector2(area.position.x, area.end.y - hud_h), Vector2(area.size.x, hud_h)
 	)
 	var map_h: float = maxf(float(Constants.TILE_PIXELS), _hud_rect.position.y)
 	_canvas.position = Vector2.ZERO
 	_canvas.size = Vector2(size.x, map_h)
 	_configure_world_view(false)
-	dialogue.set_content_area(Rect2(area.position, Vector2(area.size.x, area.size.y - bar_h)))
+	dialogue.set_content_area(area)
 	var pad := float(7 * u)
 	var row_h: float = maxf(PixelTokens.MIN_TOUCH_PX, float(16 * u))
 	for child: Node in choices.get_children():
@@ -698,11 +668,22 @@ func _draw() -> void:
 	)
 	var step_str: String = "通关" if _completed else "第%d战" % _progress_summary.x
 	var meta_str := "%s · %dG" % [step_str, _progress_summary.y]
-	var inner: Rect2 = _hud_rect.grow(-float(6 * u))
+	var pad_x: float = float(6 * u)
+	var pad_y: float = float(5 * u)
+	var inner := Rect2(
+		_hud_rect.position + Vector2(pad_x, pad_y),
+		Vector2(maxf(0.0, _hud_rect.size.x - pad_x * 2.0), maxf(0.0, _hud_rect.size.y - pad_y * 2.0))
+	)
 	var cap_sz: int = PixelTokens.font_size("caption", u)
 	var head_sz: int = PixelTokens.font_size("heading", u)
 	var top_base: float = inner.position.y + PixelTheme.FONT.get_ascent(cap_sz)
-	var bot_base: float = inner.end.y - PixelTheme.FONT.get_descent(head_sz)
+	var bot_base: float = maxf(
+		inner.position.y
+		+ PixelTheme.FONT.get_height(cap_sz)
+		+ float(2 * u)
+		+ PixelTheme.FONT.get_ascent(head_sz),
+		inner.end.y - PixelTheme.FONT.get_descent(head_sz)
+	)
 	draw_string(
 		PixelTheme.FONT,
 		Vector2(inner.position.x, top_base),

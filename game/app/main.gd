@@ -198,6 +198,7 @@ func enter_battle_opening(
 		map.set_zoom(maxf(3.0, fill_height))
 	if play_new_game_intro:
 		await cutscene_player.play(content["story"]["sequences"]["newGame"])
+	change_music("music")
 	return await battle_director.play_opening()
 
 
@@ -365,7 +366,8 @@ func set_menu_visible(value: bool) -> void:
 			not busy and battle.can_save(),
 			title_screen.visible,
 			battle.command_configuration(),
-			view_settings
+			view_settings,
+			save_store.has_save()
 		)
 	else:
 		menu_layer.hide()
@@ -646,6 +648,8 @@ func _on_menu_intent(kind: String, details: Dictionary) -> void:
 			set_menu_visible(false)
 		"save":
 			world.save_battle()
+		"load":
+			await world.load_saved_progress()
 		"return_title":
 			menu_layer.hide()
 			show_title()

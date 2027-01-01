@@ -18,7 +18,7 @@ var _dot_hit_rects: Array[Rect2] = []
 
 
 func _init() -> void:
-	custom_minimum_size = Vector2(float(80 * px_scale), PixelTokens.MIN_TOUCH_PX)
+	custom_minimum_size = Vector2(float(80 * px_scale), preferred_height(px_scale))
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	prev_button = _make_arrow_button("PrevPage", "<")
@@ -45,13 +45,27 @@ func bind_assets(assets: RefCounted) -> void:
 	_apply_styles()
 
 
+# 返回指定像素倍率下分页顶栏不重叠标题与圆点指示器所需的最小高度。
+static func preferred_height(scale: int) -> float:
+	var u: int = maxi(1, scale)
+	var heading_sz: int = PixelTokens.font_size("heading", u)
+	var content_h: float = (
+		float(2 * u)
+		+ FONT.get_height(heading_sz)
+		+ float(2 * u)
+		+ float(3 * u)
+		+ float(3 * u)
+	)
+	return maxf(PixelTokens.MIN_TOUCH_PX, ceilf(content_h))
+
+
 # 更新整数像素倍率，同步热区尺寸与标题字号。
 func set_px_scale(scale: int) -> void:
 	var clamped: int = maxi(1, scale)
 	if px_scale == clamped:
 		return
 	px_scale = clamped
-	custom_minimum_size.y = maxf(PixelTokens.MIN_TOUCH_PX, float(18 * px_scale))
+	custom_minimum_size.y = preferred_height(px_scale)
 	_apply_styles()
 
 
@@ -172,10 +186,11 @@ func _rebuild_dot_rects() -> void:
 	if count <= 0:
 		return
 	var u: int = maxi(1, px_scale)
+	var heading_sz: int = PixelTokens.font_size("heading", u)
 	var dot_pitch: float = float(8 * u)
 	var total_w: float = float(count) * dot_pitch
 	var start_x: float = (size.x - total_w) * 0.5
-	var hit_top: float = size.y * 0.45
+	var hit_top: float = minf(size.y * 0.65, float(2 * u) + FONT.get_height(heading_sz))
 	var hit_h: float = maxf(float(8 * u), size.y - hit_top)
 	for idx: int in range(count):
 		_dot_hit_rects.append(Rect2(start_x + float(idx) * dot_pitch, hit_top, dot_pitch, hit_h))
@@ -227,7 +242,12 @@ func _draw() -> void:
 		PixelTokens.TEXT_SECONDARY
 	)
 	var dot_sz := Vector2(float(3 * u), float(3 * u))
-	var dot_y: float = size.y - float(5 * u)
+	var title_bottom: float = float(2 * u) + font.get_height(heading_sz)
+	var bottom_border_y: float = size.y - float(maxi(1, u / 2))
+	var dot_y: float = maxf(
+		title_bottom + float(u),
+		title_bottom + (bottom_border_y - title_bottom - dot_sz.y) * 0.5
+	)
 	for idx: int in range(_dot_hit_rects.size()):
 		var cell: Rect2 = _dot_hit_rects[idx]
 		var dot_pos := Vector2(cell.position.x + (cell.size.x - dot_sz.x) * 0.5, dot_y)

@@ -28,6 +28,7 @@ var _row_buttons: Array[Button] = []
 var _headings: Array[Label] = []
 var _body_labels: Array[Label] = []
 var _save: Button
+var _load: Button
 var _return_title: Button
 var _end_turn: Button
 var _commander_button: Button
@@ -127,9 +128,13 @@ func setup(data: Dictionary, settings: Dictionary, shared_assets: RefCounted = n
 	hide()
 
 
-# 打开菜单并按当前上下文（标题页 vs 战场、能否存档、镜头缩放范围）刷新可用项。
+# 打开菜单并按当前上下文（标题页 vs 战场、能否存档、镜头缩放范围、是否存在可读进度）刷新可用项。
 func present(
-	can_save: bool, at_title: bool, configuration: Dictionary, view_settings: Dictionary = {}
+	can_save: bool,
+	at_title: bool,
+	configuration: Dictionary,
+	view_settings: Dictionary = {},
+	can_load: bool = false
 ) -> void:
 	_title_context = at_title
 	_map_controls.visible = not at_title and not view_settings.is_empty()
@@ -141,6 +146,7 @@ func present(
 		_zoom.set_block_signals(false)
 	_configuration = configuration
 	_save.disabled = not can_save
+	_load.disabled = at_title or not can_save or not can_load
 	_return_title.disabled = not can_save
 	_end_turn.disabled = not can_save
 	_commander_button.disabled = not can_save
@@ -150,12 +156,16 @@ func present(
 	show_page("settings" if at_title else "main")
 
 
+# 同步菜单内“读取进度”按钮是否可用（如战局中刚保存进度后立即启用）。
+func set_load_available(available: bool) -> void:
+	if _load != null:
+		_load.disabled = _title_context or _save.disabled or not available
+
+
 # 切换至指定菜单子页（main / settings / speed / assistance / confirm_victory /
 # objective / help / commander），保存上一页焦点并自动聚焦目标页首个可用控件。
 func show_page(value: String) -> void:
 	_flush_volume_commit()
-	if value != "confirm_victory" and _assisted_victory != null:
-		_assisted_victory.set_pressed_no_signal(false)
 	var viewport: Viewport = get_viewport()
 	var focused: Control = viewport.gui_get_focus_owner() if viewport != null else null
 	if _pages.has(page) and focused != null and _pages[page].is_ancestor_of(focused):
@@ -321,6 +331,9 @@ func _build_main_page() -> void:
 	main.add_child(_button("胜利条件", "objective"))
 	_save = _button("保存进度", "save")
 	main.add_child(_save)
+	_load = _button("读取进度", "load")
+	_load.name = "LoadProgress"
+	main.add_child(_load)
 	_commander_button = _button("指挥官配置", "commander")
 	main.add_child(_commander_button)
 	main.add_child(_button("游戏帮助", "help"))
@@ -397,7 +410,7 @@ func _build_assistance_page(settings: Dictionary) -> void:
 	_restore_actions = _button("恢复行动", "restore_actions")
 	_restore_actions.name = "RestoreActions"
 	assistance.add_child(_restore_actions)
-	_assisted_victory = _button("直接通关", "confirm_victory", {}, true)
+	_assisted_victory = _button("直接通关", "confirm_victory")
 	_assisted_victory.name = "AssistedVictory"
 	assistance.add_child(_assisted_victory)
 	assistance.add_child(_label("直接通关需确认后生效。"))

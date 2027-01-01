@@ -7,6 +7,8 @@ const ChapterRegistry = preload("res://app/catalog/chapter_registry.gd")
 const ChapterSession = preload("res://app/catalog/chapter_session.gd")
 const Enums = preload("res://core/domain_enums.gd")
 const Harness = preload("res://tests/support/test_harness.gd")
+const PixelTheme = preload("res://ui/pixel_theme.gd")
+const PixelTokens = preload("res://ui/pixel_tokens.gd")
 
 
 func _initialize() -> void:
@@ -112,6 +114,27 @@ func _test_menus_and_world_screens(t: RefCounted, app: Control) -> Dictionary:
 	t.expect(app.world_map_screen.visible, "世界大地图界面可正常展示")
 	t.expect(app.world_map_screen.world_active, "世界大地图处于活跃态")
 	t.expect(not app.map.visible, "世界大地图打开时底层棋盘保持隐藏")
+	var world_hud_u: int = maxi(1, int(app.world_map_screen.get("_px_scale")))
+	var world_hud_rect: Rect2 = app.world_map_screen.get("_hud_rect")
+	var min_world_hud_h: float = (
+		float(10 * world_hud_u)
+		+ PixelTheme.FONT.get_height(PixelTokens.font_size("caption", world_hud_u))
+		+ float(2 * world_hud_u)
+		+ PixelTheme.FONT.get_height(PixelTokens.font_size("heading", world_hud_u))
+	)
+	t.expect(
+		world_hud_rect.size.y >= min_world_hud_h - 0.5,
+		"世界大地图底部据点信息栏高度足以容纳状态标签与地名而不重叠"
+	)
+	t.expect(
+		app.world_map_screen.find_children("*", "PixelSoftkeyBar", true, false).is_empty(),
+		"世界大地图不再显示底部确认/返回软键栏"
+	)
+	t.expect_eq(
+		app.player.stream,
+		load(str(app.content["entry"]["worldMusic"])),
+		"进入世界大地图时切换为世界音乐"
+	)
 
 	var party_progress: Dictionary = progress.duplicate(true)
 	var party: Array = party_progress.get("party", [])
@@ -142,6 +165,24 @@ func _test_battle_rebind_idempotency(t: RefCounted, app: Control, progress: Dict
 		ChapterRegistry.default_chapter_path(), "m1", {"progress": progress}, Harness.fixed_rng([0])
 	)
 	t.expect_ok(opened, "以真实世界进度加载 m1 关卡用于原地重绑验证")
+	var opening_check_content: Dictionary = opened["content"].duplicate(true)
+	opening_check_content["story"]["sequences"]["opening"] = []
+	opening_check_content["story"]["commanderMode"] = "none"
+	app.change_music("worldMusic")
+	t.expect_eq(
+		app.player.stream,
+		load(str(opening_check_content["entry"]["worldMusic"])),
+		"进入战局开场剧情前当前为世界地图音乐"
+	)
+	var entered: bool = await app.enter_battle_opening(
+		{"content": opening_check_content, "battle": opened["battle"]}, false, false
+	)
+	t.expect(entered, "从世界地图进入战局开场流程成功完成")
+	t.expect_eq(
+		app.player.stream,
+		load(str(opening_check_content["entry"]["music"])),
+		"从世界地图进入战局开场剧情时切换为战场音乐"
+	)
 	app.adopt_content(opened["content"], opened["battle"])
 	await process_frame
 
@@ -221,8 +262,15 @@ func _test_assistance_menu_actions(t: RefCounted, app: Control) -> void:
 	await process_frame
 	var restore_btn: Button = app.menu_layer.find_child("RestoreActions", true, false)
 	var infinite_btn: Button = app.menu_layer.find_child("infinite_action", true, false)
+	var assisted_btn: Button = app.menu_layer.find_child("AssistedVictory", true, false)
+	var load_btn: Button = app.menu_layer.find_child("LoadProgress", true, false)
 	t.expect(restore_btn != null and not restore_btn.disabled, "辅助菜单显示可用的恢复行动按钮")
 	t.expect(infinite_btn != null and not infinite_btn.disabled, "辅助菜单显示可用的无限行动开关")
+	t.expect(
+		assisted_btn != null and not assisted_btn.toggle_mode,
+		"辅助菜单“直接通关”使用普通按钮而非开关"
+	)
+	t.expect(load_btn != null, "战场系统菜单包含“读取进度”按钮")
 	restore_btn.pressed.emit()
 	await process_frame
 	t.expect_eq(int(app.battle.unit(actor_id)["action"]), Enums.ActionState.READY, "点击恢复行动后单位恢复可行动")
@@ -249,7 +297,22 @@ func _test_assistance_menu_actions(t: RefCounted, app: Control) -> void:
 	)
 	t.expect_ok(app.battle.support.wait_unit(actor_id), "开启无限行动后执行待机")
 	t.expect_eq(int(app.battle.unit(actor_id)["action"]), Enums.ActionState.READY, "开启无限行动后不进入待机")
+	app.set_menu_visible(false)
+	var actor: Dictionary = app.battle.unit(actor_id)
+	var actor_cell := Vector2i(int(actor["x"]), int(actor["y"]))
+	app.tactical.on_cell_selected(actor_cell)
+	await process_frame
+	await app.tactical.wait_selected()
+	t.expect(app.map.movement.is_empty(), "待机后清空移动高亮")
+	app.tactical.on_cell_selected(actor_cell)
+	await process_frame
+	t.expect(app.tactical.choosing_destination, "无限行动模式下待机后再次点击同一单位恢复可移动选择态")
+	t.expect(not app.map.movement.is_empty(), "无限行动模式下待机后再次点击同一单位重新显示蓝色可移动范围")
+	app.tactical.cancel_selection()
 	# 清理开关
+	app.set_menu_visible(true)
+	app.menu_layer.show_page("assistance")
+	await process_frame
 	infinite_btn.button_pressed = false
 	infinite_btn.pressed.emit()
 	await process_frame
@@ -257,7 +320,7 @@ func _test_assistance_menu_actions(t: RefCounted, app: Control) -> void:
 	app.set_menu_visible(false)
 
 	# 选中我方单位后按空格键直接打开单位指令菜单
-	var actor: Dictionary = app.battle.unit(actor_id)
+	actor = app.battle.unit(actor_id)
 	app.tactical.on_cell_selected(Vector2i(int(actor["x"]), int(actor["y"])))
 	await process_frame
 	t.expect_eq(app.tactical.selected_unit, actor_id, "单击选中我方单位")
