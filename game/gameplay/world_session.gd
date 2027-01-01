@@ -122,7 +122,7 @@ func apply_inventory(progress: Dictionary, operation: String, details: Dictionar
 func grant_gold_benefit(progress: Dictionary) -> Dictionary:
 	var next: Dictionary = progress.duplicate(true)
 	var before: int = int(next["gold"])
-	var benefit: int = int(_world_rules.get("goldBenefit", 1000))
+	var benefit: int = int(_world_rules.get("goldBenefit", 10000))
 	next["gold"] = mini(Constants.MAX_GOLD, before + benefit)
 	return {"ok": true, "progress": next, "credited": int(next["gold"]) - before}
 

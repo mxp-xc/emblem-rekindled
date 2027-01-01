@@ -66,7 +66,7 @@ func _test_benefits_bonus_and_encounters(
 ) -> void:
 	var credited: Dictionary = world.grant_gold_benefit(base_progress)
 	t.expect_ok(credited, "领取金钱福利成功")
-	t.expect(int(credited["credited"]) > 0, "金钱福利实际增加金币")
+	t.expect_eq(int(credited["credited"]), 10000, "金钱福利每次增加 10000 金币")
 
 	# 特典关卡按 worldStep 与已用标记门控
 	var early_bonus: Dictionary = world.bonus_battle_status(base_progress, false)

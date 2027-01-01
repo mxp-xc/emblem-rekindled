@@ -51,6 +51,7 @@ var _progress_summary: Vector2i = Vector2i(1, 0)
 var _completed: bool = false
 var _bonus_available: bool = false
 var _encounter_node: int = -1
+var _assistance_unlocked: bool = false
 var _choice_active: bool = false
 var _focus_target := Vector2.ZERO
 var _focus_pending: bool = false
@@ -121,10 +122,14 @@ func set_safe_area(area: Rect2) -> void:
 
 # 进入并展示当前世界进度状态；guidance=true 时播放通关引导对话与新目标节点解锁特效。
 func show_world(
-	progress: Dictionary, guidance: bool = false, bonus_available: bool = false
+	progress: Dictionary,
+	guidance: bool = false,
+	bonus_available: bool = false,
+	assistance_unlocked: bool = false
 ) -> void:
 	_completed = bool(progress.get("chapterCompleted", false)) and progress.has("chapterResult")
 	_bonus_available = bonus_available
+	_assistance_unlocked = assistance_unlocked
 	_choice_active = false
 	_progress_summary = Vector2i(int(progress.get("worldStep", 1)), int(progress.get("gold", 0)))
 	show()
@@ -509,13 +514,23 @@ func _choose(option_items: Array) -> int:
 	return result
 
 
+# 同步辅助功能解锁状态（控制世界菜单是否展示“换取金币”入口）。
+func set_assistance_unlocked(unlocked: bool) -> void:
+	_assistance_unlocked = unlocked
+	if world_active and choices != null and choices.visible and not _choice_active:
+		_show_world_menu()
+
+
 func _show_world_menu() -> void:
 	_canvas.cancel_pointer()
 	var items: Array[Dictionary] = [{"id": "inventory", "label": "物品整理"}]
 	if _bonus_available:
 		items.append({"id": "bonus", "label": "奖励关卡"})
-	for entry: Array in [["save", "记录存档"], ["load", "读取存档"], ["gold", "换取金币"], ["title", "回主菜单"]]:
-		items.append({"id": entry[0], "label": entry[1]})
+	items.append({"id": "save", "label": "记录存档"})
+	items.append({"id": "load", "label": "读取存档"})
+	if _assistance_unlocked:
+		items.append({"id": "gold", "label": "换取金币"})
+	items.append({"id": "title", "label": "回主菜单"})
 	if _completed:
 		items.append({"id": "chapter_record", "label": "查看通关记录"})
 	_rebuild_menu_rows(items, false)
@@ -617,9 +632,7 @@ func _layout() -> void:
 		+ PixelTheme.FONT.get_height(head_sz)
 	)
 	var hud_h: float = minf(maxf(min_hud_h, float(38 * u)), area.size.y * 0.22)
-	_hud_rect = Rect2(
-		Vector2(area.position.x, area.end.y - hud_h), Vector2(area.size.x, hud_h)
-	)
+	_hud_rect = Rect2(Vector2(area.position.x, area.end.y - hud_h), Vector2(area.size.x, hud_h))
 	var map_h: float = maxf(float(Constants.TILE_PIXELS), _hud_rect.position.y)
 	_canvas.position = Vector2.ZERO
 	_canvas.size = Vector2(size.x, map_h)
@@ -684,7 +697,11 @@ func _draw() -> void:
 		else (
 			PixelTokens.TEXT_GOLD
 			if on_next
-			else (PixelTokens.TEXT_POSITIVE if (on_cur and _bonus_available) else PixelTokens.TEXT_SECONDARY)
+			else (
+				PixelTokens.TEXT_POSITIVE
+				if (on_cur and _bonus_available)
+				else PixelTokens.TEXT_SECONDARY
+			)
 		)
 	)
 	var step_str: String = "通关" if _completed else "第%d战" % _progress_summary.x
@@ -693,16 +710,20 @@ func _draw() -> void:
 	var pad_y: float = float(5 * u)
 	var inner := Rect2(
 		_hud_rect.position + Vector2(pad_x, pad_y),
-		Vector2(maxf(0.0, _hud_rect.size.x - pad_x * 2.0), maxf(0.0, _hud_rect.size.y - pad_y * 2.0))
+		Vector2(
+			maxf(0.0, _hud_rect.size.x - pad_x * 2.0), maxf(0.0, _hud_rect.size.y - pad_y * 2.0)
+		)
 	)
 	var cap_sz: int = PixelTokens.font_size("caption", u)
 	var head_sz: int = PixelTokens.font_size("heading", u)
 	var top_base: float = inner.position.y + PixelTheme.FONT.get_ascent(cap_sz)
 	var bot_base: float = maxf(
-		inner.position.y
-		+ PixelTheme.FONT.get_height(cap_sz)
-		+ float(2 * u)
-		+ PixelTheme.FONT.get_ascent(head_sz),
+		(
+			inner.position.y
+			+ PixelTheme.FONT.get_height(cap_sz)
+			+ float(2 * u)
+			+ PixelTheme.FONT.get_ascent(head_sz)
+		),
 		inner.end.y - PixelTheme.FONT.get_descent(head_sz)
 	)
 	draw_string(

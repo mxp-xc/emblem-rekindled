@@ -41,6 +41,7 @@ func read() -> Dictionary:
 		{
 			"volume": float(data["volume"]),
 			"music_enabled": bool(data["music_enabled"]),
+			"assist_unlocked": bool(data.get("assist_unlocked", false)),
 			"share_experience": bool(data.get("share_experience", false)),
 			"full_growth": bool(data.get("full_growth", false)),
 			"infinite_action": bool(data.get("infinite_action", false)),
@@ -59,6 +60,7 @@ func write(settings: Dictionary) -> Dictionary:
 		"version": SETTINGS_VERSION,
 		"volume": float(settings["volume"]),
 		"music_enabled": bool(settings["music_enabled"]),
+		"assist_unlocked": bool(settings.get("assist_unlocked", false)),
 		"share_experience": bool(settings.get("share_experience", false)),
 		"full_growth": bool(settings.get("full_growth", false)),
 		"infinite_action": bool(settings.get("infinite_action", false)),
@@ -74,6 +76,7 @@ static func default_settings() -> Dictionary:
 	return {
 		"volume": 0.45,
 		"music_enabled": false,
+		"assist_unlocked": false,
 		"share_experience": false,
 		"full_growth": false,
 		"infinite_action": false,
@@ -83,10 +86,31 @@ static func default_settings() -> Dictionary:
 	}
 
 
+# 仅在调试构建中读取 EMBLEM_ASSIST 环境变量，便于开发环境直接启用辅助模式而不污染发布包。
+static func is_assist_env_enabled() -> bool:
+	if not OS.is_debug_build():
+		return false
+	var raw: String = OS.get_environment("EMBLEM_ASSIST").strip_edges().to_lower()
+	return raw in ["1", "true", "yes", "on"]
+
+
+# 生成切换辅助模式总开关时的设置补丁；关闭时一并清空全部辅助子开关。
+static func assistance_unlock_patch(unlocked: bool) -> Dictionary:
+	if unlocked:
+		return {"assist_unlocked": true}
+	return {
+		"assist_unlocked": false,
+		"share_experience": false,
+		"full_growth": false,
+		"infinite_action": false,
+	}
+
+
 func _valid(settings: Dictionary) -> bool:
 	return (
 		SchemaChecks.float_in(settings.get("volume"), 0.0, 1.0)
 		and settings.get("music_enabled") is bool
+		and settings.get("assist_unlocked", false) is bool
 		and settings.get("share_experience", false) is bool
 		and settings.get("full_growth", false) is bool
 		and settings.get("infinite_action", false) is bool

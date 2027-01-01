@@ -122,19 +122,12 @@ func _test_menus_and_world_screens(t: RefCounted, app: Control) -> Dictionary:
 		+ float(2 * world_hud_u)
 		+ PixelTheme.FONT.get_height(PixelTokens.font_size("heading", world_hud_u))
 	)
-	t.expect(
-		world_hud_rect.size.y >= min_world_hud_h - 0.5,
-		"世界大地图底部据点信息栏高度足以容纳状态标签与地名而不重叠"
-	)
+	t.expect(world_hud_rect.size.y >= min_world_hud_h - 0.5, "世界大地图底部据点信息栏高度足以容纳状态标签与地名而不重叠")
 	t.expect(
 		app.world_map_screen.find_children("*", "PixelSoftkeyBar", true, false).is_empty(),
 		"世界大地图不再显示底部确认/返回软键栏"
 	)
-	t.expect_eq(
-		app.player.stream,
-		load(str(app.content["entry"]["worldMusic"])),
-		"进入世界大地图时切换为世界音乐"
-	)
+	t.expect_eq(app.player.stream, load(str(app.content["entry"]["worldMusic"])), "进入世界大地图时切换为世界音乐")
 
 	var party_progress: Dictionary = progress.duplicate(true)
 	var party: Array = party_progress.get("party", [])
@@ -254,22 +247,58 @@ func _test_assistance_menu_actions(t: RefCounted, app: Control) -> void:
 			break
 	t.expect(actor_id >= 0, "当前战局存在存活我方单位")
 
+	# 默认未解锁时：战场菜单隐藏辅助入口，直接切页被拦截，且辅助子开关不生效
+	app.set_menu_visible(true)
+	await process_frame
+	var assist_entry: Button = app.menu_layer.find_child("AssistanceEntry", true, false)
+	t.expect(assist_entry != null and not assist_entry.visible, "默认状态下战场主菜单隐藏辅助功能入口")
+	app.menu_layer.show_page("assistance")
+	await process_frame
+	t.expect_eq(app.menu_layer.page, "main", "未解锁时禁止切入辅助功能页")
+	app.settings["infinite_action"] = true
+	app.apply_assistance()
+	t.expect(not app.battle.infinite_action, "未解锁时即使设置含子开关也不生效")
+	app.settings["infinite_action"] = false
+	app.apply_assistance()
+
+	# 在游戏设置页连点版本行 7 次解锁辅助功能并持久化
+	app.menu_layer.show_page("settings")
+	await process_frame
+	var version_btn: Button = app.menu_layer.find_child("VersionRow", true, false)
+	var settings_disable_btn: Button = app.menu_layer.find_child(
+		"SettingsDisableAssistance", true, false
+	)
+	t.expect(version_btn != null and version_btn.visible, "游戏设置页显示版本行触发入口")
+	t.expect(
+		settings_disable_btn != null and not settings_disable_btn.visible, "未解锁时游戏设置页隐藏关闭辅助功能入口"
+	)
+	for _tap: int in range(7):
+		version_btn.pressed.emit()
+	await process_frame
+	t.expect(app.is_assistance_unlocked(), "连点版本号 7 次后解锁辅助功能")
+	t.expect(settings_disable_btn.visible, "解锁后游戏设置页显示关闭辅助功能入口")
+	t.expect(bool(app.settings.get("assist_unlocked", false)), "解锁状态同步写入 settings")
+	var persisted_on: Dictionary = app.settings_store.read()
+	t.expect(
+		persisted_on["ok"] and bool(persisted_on["settings"].get("assist_unlocked", false)),
+		"解锁状态已持久化到 settings.json"
+	)
+	t.expect(assist_entry.visible, "解锁后战场主菜单显示辅助功能入口")
+
 	# 待机后通过辅助菜单“恢复行动”恢复可行动状态
 	t.expect_ok(app.battle.support.wait_unit(actor_id), "我方单位进入待机")
 	t.expect_eq(int(app.battle.unit(actor_id)["action"]), Enums.ActionState.ACTED, "单位已待机")
-	app.set_menu_visible(true)
 	app.menu_layer.show_page("assistance")
 	await process_frame
 	var restore_btn: Button = app.menu_layer.find_child("RestoreActions", true, false)
 	var infinite_btn: Button = app.menu_layer.find_child("infinite_action", true, false)
 	var assisted_btn: Button = app.menu_layer.find_child("AssistedVictory", true, false)
+	var disable_btn: Button = app.menu_layer.find_child("DisableAssistance", true, false)
 	var load_btn: Button = app.menu_layer.find_child("LoadProgress", true, false)
 	t.expect(restore_btn != null and not restore_btn.disabled, "辅助菜单显示可用的恢复行动按钮")
 	t.expect(infinite_btn != null and not infinite_btn.disabled, "辅助菜单显示可用的无限行动开关")
-	t.expect(
-		assisted_btn != null and not assisted_btn.toggle_mode,
-		"辅助菜单“直接通关”使用普通按钮而非开关"
-	)
+	t.expect(disable_btn != null and not disable_btn.disabled, "辅助菜单显示可用的关闭辅助功能按钮")
+	t.expect(assisted_btn != null and not assisted_btn.toggle_mode, "辅助菜单“直接通关”使用普通按钮而非开关")
 	t.expect(load_btn != null, "战场系统菜单包含“读取进度”按钮")
 	restore_btn.pressed.emit()
 	await process_frame
@@ -309,15 +338,50 @@ func _test_assistance_menu_actions(t: RefCounted, app: Control) -> void:
 	t.expect(app.tactical.choosing_destination, "无限行动模式下待机后再次点击同一单位恢复可移动选择态")
 	t.expect(not app.map.movement.is_empty(), "无限行动模式下待机后再次点击同一单位重新显示蓝色可移动范围")
 	app.tactical.cancel_selection()
-	# 清理开关
+	# 通过辅助菜单“关闭辅助功能”按钮一键关闭、清空子开关并隐藏入口
 	app.set_menu_visible(true)
 	app.menu_layer.show_page("assistance")
 	await process_frame
-	infinite_btn.button_pressed = false
-	infinite_btn.pressed.emit()
+	disable_btn.pressed.emit()
 	await process_frame
-	t.expect(not app.battle.infinite_action, "关闭无限行动开关后同步关闭")
+	t.expect(not app.is_assistance_unlocked(), "点击关闭辅助功能后退出辅助模式")
+	t.expect(not app.battle.infinite_action, "关闭辅助功能后同步停用无限行动")
+	t.expect(not assist_entry.visible, "关闭辅助功能后战场主菜单重新隐藏入口")
+	t.expect_eq(app.menu_layer.page, "main", "关闭辅助功能后自动退回主菜单页")
+	var persisted_off: Dictionary = app.settings_store.read()
+	t.expect(
+		(
+			persisted_off["ok"]
+			and not bool(persisted_off["settings"].get("assist_unlocked", true))
+			and not bool(persisted_off["settings"].get("infinite_action", true))
+		),
+		"关闭辅助功能后持久化清空总开关与子开关"
+	)
 	app.set_menu_visible(false)
+
+	# 未解锁时世界菜单隐藏“换取金币”且拒绝直接领取
+	var m0_for_world: Dictionary = t.open_chapter_battle("m0")
+	t.expect_ok(m0_for_world["battle"].turns.win_with_assistance(), "生成世界菜单门控验证进度")
+	var world_prog: Dictionary = m0_for_world["battle"].turns.complete_victory(0)["progress"]
+	app.world.world_progress = world_prog.duplicate(true)
+	var gold_before: int = int(app.world.world_progress["gold"])
+	app.world_map_screen.show_world(app.world.world_progress, false, false, false)
+	await process_frame
+	var world_confirm := InputEventKey.new()
+	world_confirm.keycode = KEY_ENTER
+	world_confirm.pressed = true
+	app.world_map_screen.handle_key(world_confirm)
+	await process_frame
+	t.expect(app.world_map_screen.find_child("World_gold", true, false) == null, "未解锁时世界菜单隐藏换取金币入口")
+	app.world.on_world_action("gold")
+	t.expect_eq(int(app.world.world_progress["gold"]), gold_before, "未解锁时忽略换取金币操作")
+	app.world_map_screen.set_assistance_unlocked(true)
+	await process_frame
+	t.expect(app.world_map_screen.find_child("World_gold", true, false) != null, "解锁后世界菜单显示换取金币入口")
+	app.world_map_screen.set_assistance_unlocked(false)
+	app.world_map_screen.leave_world()
+	app.world.clear_world_state()
+	await process_frame
 
 	# 选中我方单位后按空格键直接打开单位指令菜单
 	actor = app.battle.unit(actor_id)

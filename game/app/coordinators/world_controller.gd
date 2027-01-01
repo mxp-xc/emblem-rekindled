@@ -56,6 +56,8 @@ class Config:
 	var get_settings: Callable
 	# (Dictionary) -> void：回写更新后的设置字典
 	var set_settings: Callable
+	# () -> bool：查询辅助功能是否已解锁（含调试环境覆盖）
+	var is_assistance_unlocked: Callable
 
 
 var world_progress: Dictionary = {}
@@ -145,7 +147,7 @@ func show_completed_progress(progress: Dictionary, guidance: bool = false) -> vo
 		bool(bonus_info["available"])
 		and _content["entry"].get("battles", {}).has(bonus_info["battleId"])
 	)
-	await _cfg.world_map_screen.show_world(progress, guidance, bonus_ok)
+	await _cfg.world_map_screen.show_world(progress, guidance, bonus_ok, _is_assistance_unlocked())
 	_cfg.sync_map_occlusion.call()
 	_world_encounter = {"lastCheckMs": Time.get_ticks_msec(), "marker": null}
 	_cfg.world_map_screen.set_world_encounter(null, {})
@@ -202,6 +204,8 @@ func on_world_action(kind: String) -> void:
 				)
 			_world_transitioning = false
 	elif kind == "gold":
+		if not _is_assistance_unlocked():
+			return
 		var granted: Dictionary = world_session.grant_gold_benefit(world_progress)
 		var received: int = int(granted["credited"])
 		if received == 0:
@@ -213,6 +217,13 @@ func on_world_action(kind: String) -> void:
 		)
 	elif kind == "title":
 		_cfg.show_title.call()
+
+
+func _is_assistance_unlocked() -> bool:
+	if _cfg.is_assistance_unlocked.is_valid():
+		return bool(_cfg.is_assistance_unlocked.call())
+	var current_settings: Dictionary = _cfg.get_settings.call()
+	return bool(current_settings.get("assist_unlocked", false))
 
 
 # 处理玩家在世界大地图上选择并确认前往指定节点。

@@ -15,6 +15,9 @@ const UiAssets = preload("res://ui/ui_assets.gd")
 
 const GAME_SPEEDS: Array[int] = [1, 2, 4, 8, 16, 32]
 const VOLUME_DEBOUNCE_SEC: float = 0.3
+const ASSIST_UNLOCK_TAPS: int = 7
+const ASSIST_UNLOCK_HINT_START: int = 4
+const ASSIST_UNLOCK_WINDOW_MSEC: int = 3000
 
 var page: String = "main"
 var panel: PanelContainer
@@ -41,13 +44,19 @@ var _turn_pace: Button
 var _speed: Button
 var _map_controls: VBoxContainer
 var _zoom: HSlider
+var _assistance_entry: Button
 var _restore_actions: Button
 var _assisted_victory: Button
+var _disable_assistance: Button
+var _settings_disable_assistance: Button
+var _version_button: Button
 var _assistance_buttons: Dictionary = {}
+var _assistance_unlocked: bool = false
+var _version_tap_count: int = 0
+var _version_last_tap_msec: int = 0
 var _objective_body: Label
 var _help_body: Label
 var _notice_panel: PanelContainer
-var _notice_surface: Control
 var _notice: Label
 var _notice_remaining: float = 0.0
 var _volume_debounce_remaining: float = 0.0
@@ -104,22 +113,11 @@ func setup(data: Dictionary, settings: Dictionary, shared_assets: RefCounted = n
 	_notice_panel.name = "NoticePanel"
 	_notice_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_notice_panel)
-	_notice_surface = PixelSurface.new()
-	_notice_surface.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_notice_surface.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_notice_surface.set_variant("card")
-	_notice_surface.set_show_corners(false)
-	_notice_surface.set_show_shadow(true)
-	_notice_surface.bind_assets(_assets)
-	_notice_panel.add_child(_notice_surface)
-	var notice_margin := MarginContainer.new()
-	notice_margin.name = "NoticeMargin"
-	_notice_panel.add_child(notice_margin)
 	_notice = _label("", false)
 	_notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_notice.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_notice.add_theme_color_override("font_color", PixelTokens.TEXT_GOLD)
-	notice_margin.add_child(_notice)
+	_notice_panel.add_child(_notice)
 	_notice_panel.hide()
 	panel.minimum_size_changed.connect(_layout)
 	resized.connect(_layout)
@@ -176,7 +174,10 @@ func set_load_available(available: bool) -> void:
 # 切换至指定菜单子页（main / settings / speed / assistance / confirm_victory /
 # objective / help / commander），保存上一页焦点并自动聚焦目标页首个可用控件。
 func show_page(value: String) -> void:
+	if not _assistance_unlocked and value in ["assistance", "confirm_victory"]:
+		return
 	_flush_volume_commit()
+	_version_tap_count = 0
 	var viewport: Viewport = get_viewport()
 	var focused: Control = viewport.gui_get_focus_owner() if viewport != null else null
 	if _pages.has(page) and focused != null and _pages[page].is_ancestor_of(focused):
@@ -284,7 +285,33 @@ func set_assistance(settings: Dictionary) -> void:
 		var on: bool = bool(settings.get(key, false))
 		btn.set_pressed_no_signal(on)
 		if btn.has_method("set_value"):
-			btn.set_value("开" if on else "关", PixelTokens.TEXT_POSITIVE if on else PixelTokens.TEXT_MUTED)
+			btn.set_value(
+				"开" if on else "关", PixelTokens.TEXT_POSITIVE if on else PixelTokens.TEXT_MUTED
+			)
+
+
+# 同步辅助功能解锁状态：未解锁时隐藏战场主菜单与设置页关闭入口，并在当前处于辅助子页时安全退回。
+func set_assistance_unlocked(unlocked: bool) -> void:
+	_assistance_unlocked = unlocked
+	if _assistance_entry != null:
+		_assistance_entry.visible = unlocked
+	if _settings_disable_assistance != null:
+		_settings_disable_assistance.visible = unlocked
+	if not unlocked:
+		_version_tap_count = 0
+		if page in ["assistance", "confirm_victory"]:
+			show_page("settings" if _title_context else "main")
+	_layout()
+
+
+# 更新设置页展示的构建版本号（兼作隐藏连点解锁辅助功能的触发行）。
+func set_build_id(build_id: String) -> void:
+	if _version_button != null:
+		var display_id: String = build_id if not build_id.is_empty() else "development"
+		if _version_button.has_method("configure"):
+			_version_button.configure("版本", display_id)
+		else:
+			_version_button.text = "版本 · %s" % display_id
 
 
 # 显示独立悬浮操作提示或错误文案（transient=true 时 2 秒后自动消隐），不改变主菜单高度。
@@ -326,8 +353,6 @@ func _on_visibility_changed() -> void:
 
 func _rebind_existing(data: Dictionary, settings: Dictionary) -> void:
 	_surface.bind_assets(_assets)
-	if _notice_surface != null:
-		_notice_surface.bind_assets(_assets)
 	for row: Button in _row_buttons:
 		if row.has_method("bind_assets"):
 			row.bind_assets(_assets)
@@ -362,7 +387,10 @@ func _build_main_page() -> void:
 	_load.name = "LoadProgress"
 	main.add_child(_load)
 	main.add_child(_button("游戏设置", "settings"))
-	main.add_child(_button("辅助功能", "assistance"))
+	_assistance_entry = _button("辅助功能", "assistance")
+	_assistance_entry.name = "AssistanceEntry"
+	_assistance_entry.visible = _assistance_unlocked
+	main.add_child(_assistance_entry)
 	main.add_child(_button("游戏帮助", "help"))
 	var sep2 := ColorRect.new()
 	sep2.color = Color(PixelTokens.BORDER_METAL, 0.35)
@@ -415,6 +443,14 @@ func _build_settings_page(settings: Dictionary) -> void:
 	_speed.name = "GameSpeed"
 	options_box.add_child(_speed)
 	set_game_speed(Engine.time_scale)
+	_version_button = _button("版本", "version_tap")
+	_version_button.name = "VersionRow"
+	set_build_id("development")
+	options_box.add_child(_version_button)
+	_settings_disable_assistance = _button("关闭辅助功能", "disable_assistance")
+	_settings_disable_assistance.name = "SettingsDisableAssistance"
+	_settings_disable_assistance.visible = _assistance_unlocked
+	options_box.add_child(_settings_disable_assistance)
 	options_box.add_child(_button("返回", "back"))
 
 
@@ -474,6 +510,9 @@ func _build_assistance_page(settings: Dictionary) -> void:
 	_assisted_victory = _button("直接通关", "confirm_victory")
 	_assisted_victory.name = "AssistedVictory"
 	assistance.add_child(_assisted_victory)
+	_disable_assistance = _button("关闭辅助功能", "disable_assistance")
+	_disable_assistance.name = "DisableAssistance"
+	assistance.add_child(_disable_assistance)
 	assistance.add_child(_button("返回", "back"))
 
 
@@ -557,15 +596,17 @@ func _apply_scale_styles() -> void:
 		pm.add_theme_constant_override("margin_right", pad_x)
 		pm.add_theme_constant_override("margin_top", pad_y)
 		pm.add_theme_constant_override("margin_bottom", pad_y)
-	if _notice_surface != null:
-		_notice_surface.set_px_scale(u)
-		_notice_panel.add_theme_stylebox_override("panel", PixelTheme.empty_box(0.0, 0.0))
-		var nm: MarginContainer = _notice_panel.get_node_or_null("NoticeMargin") as MarginContainer
-		if nm != null:
-			nm.add_theme_constant_override("margin_left", maxi(14, 7 * u))
-			nm.add_theme_constant_override("margin_right", maxi(14, 7 * u))
-			nm.add_theme_constant_override("margin_top", maxi(10, 5 * u))
-			nm.add_theme_constant_override("margin_bottom", maxi(10, 5 * u))
+	if _notice_panel != null:
+		var toast := StyleBoxFlat.new()
+		toast.bg_color = Color(PixelTokens.BG_DEEP, 0.92)
+		toast.border_color = Color(PixelTokens.BORDER_GOLD, 0.45)
+		toast.set_border_width_all(1)
+		toast.set_corner_radius_all(maxi(2, u))
+		toast.content_margin_left = float(10 * u)
+		toast.content_margin_right = float(10 * u)
+		toast.content_margin_top = float(6 * u)
+		toast.content_margin_bottom = float(6 * u)
+		_notice_panel.add_theme_stylebox_override("panel", toast)
 	var head_sz: int = PixelTokens.font_size("heading", u)
 	var body_sz: int = PixelTokens.font_size("body", u)
 	for h_lbl: Label in _headings:
@@ -618,15 +659,18 @@ func _layout() -> void:
 	panel.size = Vector2(panel_w, panel_h)
 	panel.position = safe.get_center() - panel.size * 0.5
 	if _notice_panel != null and _notice_panel.visible:
-		var notice_pad_x: float = float(16 * u)
-		var notice_pad_y: float = float(10 * u)
+		var notice_pad_x: float = float(20 * u)
+		var notice_pad_y: float = float(12 * u)
 		var notice_w: float = minf(maxf(panel_w, float(132 * u)), max_w)
 		_notice.size.x = maxf(48.0, notice_w - notice_pad_x)
 		var notice_h: float = _notice.get_combined_minimum_size().y + notice_pad_y
 		_notice_panel.size = Vector2(notice_w, notice_h)
-		var desired_y: float = panel.position.y + panel.size.y + float(4 * u)
-		if desired_y + notice_h > safe.end.y - margin_y:
-			desired_y = safe.end.y - margin_y - notice_h
+		var gap_y: float = float(6 * u)
+		var desired_y: float = panel.position.y - notice_h - gap_y
+		if desired_y < safe.position.y + margin_y:
+			desired_y = minf(
+				panel.position.y + panel.size.y + gap_y, safe.end.y - margin_y - notice_h
+			)
 		_notice_panel.position = Vector2(safe.get_center().x - notice_w * 0.5, desired_y)
 
 
@@ -688,7 +732,31 @@ func _button(
 	return row
 
 
+func _on_version_tap() -> void:
+	if _assistance_unlocked:
+		return
+	var now_msec: int = Time.get_ticks_msec()
+	if _version_tap_count > 0 and now_msec - _version_last_tap_msec > ASSIST_UNLOCK_WINDOW_MSEC:
+		_version_tap_count = 0
+	_version_last_tap_msec = now_msec
+	_version_tap_count += 1
+	if _version_tap_count >= ASSIST_UNLOCK_TAPS:
+		_version_tap_count = 0
+		intent.emit("unlock_assistance", {})
+	elif _version_tap_count >= ASSIST_UNLOCK_HINT_START:
+		var remaining: int = ASSIST_UNLOCK_TAPS - _version_tap_count
+		set_notice("再点击 %d 次开启辅助功能。" % remaining, true)
+
+
 func _choose(kind: String, details: Dictionary) -> void:
+	if kind == "version_tap":
+		_on_version_tap()
+		return
+	if (
+		not _assistance_unlocked
+		and kind in ["assistance", "confirm_victory", "restore_actions", "disable_assistance"]
+	):
+		return
 	if _title_context and kind in ["assistance", "confirm_victory", "restore_actions"]:
 		return
 	if (

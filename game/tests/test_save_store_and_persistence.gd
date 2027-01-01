@@ -82,9 +82,11 @@ func _test_settings_store(t: RefCounted) -> void:
 	var initial: Dictionary = store.read()
 	t.expect_ok(initial, "缺失设置返回默认值")
 	t.expect(bool(initial["missing"]), "首次读取标记 missing = true")
+	t.expect_eq(bool(initial["settings"]["assist_unlocked"]), false, "默认关闭辅助模式总开关")
 	var custom: Dictionary = {
 		"volume": 0.75,
 		"music_enabled": true,
+		"assist_unlocked": true,
 		"share_experience": true,
 		"full_growth": true,
 		"infinite_action": true,
@@ -94,6 +96,7 @@ func _test_settings_store(t: RefCounted) -> void:
 	var reloaded: Dictionary = store.read()
 	t.expect_ok(reloaded, "重读自定义设置")
 	t.expect(not bool(reloaded["missing"]), "已存文件 missing = false")
+	t.expect_eq(bool(reloaded["settings"]["assist_unlocked"]), true, "辅助模式总开关持久化")
 	t.expect_eq(bool(reloaded["settings"]["share_experience"]), true, "经验共享开关持久化")
 	t.expect_eq(bool(reloaded["settings"]["infinite_action"]), true, "无限行动开关持久化")
 	t.expect_eq(bool(reloaded["settings"]["bonus_battle_used"]), true, "特典开关持久化")

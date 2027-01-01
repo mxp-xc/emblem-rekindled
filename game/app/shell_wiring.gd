@@ -137,6 +137,7 @@ static func build_coordinators(shell: Control) -> void:
 	world_cfg.sync_map_occlusion = shell.input_router.sync_map_occlusion
 	world_cfg.get_settings = func() -> Dictionary: return shell.settings
 	world_cfg.set_settings = func(updated: Dictionary) -> void: shell.settings = updated
+	world_cfg.is_assistance_unlocked = shell.is_assistance_unlocked
 	shell.world = WorldController.new(world_cfg)
 
 

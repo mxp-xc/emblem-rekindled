@@ -88,6 +88,7 @@ var _safe_area: Rect2 = Rect2()
 var _overlay_area: Rect2 = Rect2()
 var _full_screen_menu: bool = false
 var _application_paused: bool = false
+var _assist_env_override: bool = false
 var _px_scale: int = 3
 var _theme_builder: PixelTheme = PixelTheme.new()
 var _last_suspend_sig: String = ""
@@ -111,6 +112,7 @@ func _ready() -> void:
 	battle = loaded["battle"]
 	ui_assets.bind_content(content)
 	battle_stage_binder = BattleStageBinder.new(content, battle.battle_map)
+	_assist_env_override = SettingsStore.is_assist_env_enabled()
 	var restored: Dictionary = settings_store.read()
 	if restored["ok"]:
 		settings = restored["settings"]
@@ -238,11 +240,17 @@ func sync_map_state() -> void:
 	map_hud.set_map_state(state)
 
 
-# 将玩家辅助选项（经验共享/升级全属性/无限行动）应用至当前战局会话。
+# 判断当前是否已解锁辅助模式（持久化开关或调试环境 EMBLEM_ASSIST 覆盖任一生效）。
+func is_assistance_unlocked() -> bool:
+	return bool(settings.get("assist_unlocked", false)) or _assist_env_override
+
+
+# 将玩家辅助选项（经验共享/升级全属性/无限行动）应用至当前战局会话；未解锁时全部停用。
 func apply_assistance() -> void:
-	battle.share_experience = bool(settings.get("share_experience", false))
-	battle.full_growth = bool(settings.get("full_growth", false))
-	battle.infinite_action = bool(settings.get("infinite_action", false))
+	var unlocked: bool = is_assistance_unlocked()
+	battle.share_experience = unlocked and bool(settings.get("share_experience", false))
+	battle.full_growth = unlocked and bool(settings.get("full_growth", false))
+	battle.infinite_action = unlocked and bool(settings.get("infinite_action", false))
 	if battle.infinite_action and map != null and battle_field_active:
 		map.set_units(battle.snapshot()["units"])
 
@@ -280,8 +288,17 @@ func show_title() -> void:
 	world.clear_world_state()
 	world_map_screen.leave_world()
 	for screen: Control in [
-		cutscene_player, opening_commander, map_hud, battle_status_bar, menu_button, unit_panel,
-		unit_information, item_actions, exchange_screen, target_selection, save_slots,
+		cutscene_player,
+		opening_commander,
+		map_hud,
+		battle_status_bar,
+		menu_button,
+		unit_panel,
+		unit_information,
+		item_actions,
+		exchange_screen,
+		target_selection,
+		save_slots,
 		world_inventory_screen
 	]:
 		screen.hide()
@@ -328,8 +345,16 @@ func resume_battle(restored_battle: BattleSession) -> void:
 	set_battlefield_locked(false, false)
 	battle_field_active = true
 	for screen: Control in [
-		title_screen, cutscene_player, opening_commander, menu_layer, unit_panel,
-		unit_information, item_actions, exchange_screen, target_selection, save_slots,
+		title_screen,
+		cutscene_player,
+		opening_commander,
+		menu_layer,
+		unit_panel,
+		unit_information,
+		item_actions,
+		exchange_screen,
+		target_selection,
+		save_slots,
 		world_inventory_screen
 	]:
 		screen.hide()
@@ -485,10 +510,17 @@ func sync_battle_status() -> void:
 		return
 	var snap_hash: int = JSON.stringify(battle.snapshot()["units"]).hash()
 	var cfg: Dictionary = battle.command_configuration()
-	var sig: String = "%s:%d:%d:%d:%d:%d" % [
-		str(content.get("entry", {}).get("chapterPath", "")), int(readiness.get("round", 0)),
-		battle.phase, snap_hash, int(cfg.get("commander", -1)), int(cfg.get("policy", 0)),
-	]
+	var sig: String = (
+		"%s:%d:%d:%d:%d:%d"
+		% [
+			str(content.get("entry", {}).get("chapterPath", "")),
+			int(readiness.get("round", 0)),
+			battle.phase,
+			snap_hash,
+			int(cfg.get("commander", -1)),
+			int(cfg.get("policy", 0)),
+		]
+	)
 	if sig != _last_suspend_sig:
 		_last_suspend_sig = sig
 		var bname: String = str(content.get("story", {}).get("battleName", {}).get("text", ""))
@@ -503,7 +535,8 @@ func preview_commander_overlay(cfg: Dictionary) -> void:
 		return
 	var overlay: Dictionary = (
 		battle.turns.commander_preview(int(cfg["commander"]), int(cfg.get("policy", 0)))
-		if cfg.has("commander") else {}
+		if cfg.has("commander")
+		else {}
 	)
 	map.set_danger_zone(null, null, overlay)
 
@@ -585,8 +618,12 @@ func _build_overlay_nodes() -> void:
 	save_slots = _mount(SaveSlotScreen.new(), "SaveSlots") as SaveSlotScreen
 	world_inventory_screen = _mount(WorldInventoryScreen.new(), "WorldInventory")
 	for screen: Control in [
-		world_inventory_screen, unit_information, item_actions,
-		exchange_screen, target_selection, battle_view
+		world_inventory_screen,
+		unit_information,
+		item_actions,
+		exchange_screen,
+		target_selection,
+		battle_view
 	]:
 		screen.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
 
@@ -615,11 +652,18 @@ func _rebind_interface() -> void:
 	opening_commander.setup(content, ui_assets)
 	cutscene_player.setup(content, map, _run_opening_commander_modal, ui_assets)
 	menu_layer.setup(content, settings, ui_assets)
+	menu_layer.set_build_id(str(BuildIdentity.current().get("buildId", "development")))
+	menu_layer.set_assistance_unlocked(is_assistance_unlocked())
+	world_map_screen.set_assistance_unlocked(is_assistance_unlocked())
 	save_slots.setup(content, ui_assets)
 	world_inventory_screen.setup(content, ui_assets)
 	for screen: Control in [
-		world_inventory_screen, unit_information, item_actions, exchange_screen,
-		target_selection, battle_view,
+		world_inventory_screen,
+		unit_information,
+		item_actions,
+		exchange_screen,
+		target_selection,
+		battle_view,
 	]:
 		screen.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
 
@@ -690,6 +734,10 @@ func _on_menu_intent(kind: String, details: Dictionary) -> void:
 				Engine.time_scale = float(details["value"])
 				menu_layer.set_game_speed(Engine.time_scale)
 				menu_layer.show_page("settings")
+		"unlock_assistance":
+			_set_assistance_unlocked(true)
+		"disable_assistance":
+			_set_assistance_unlocked(false)
 		"assistance_toggle":
 			_toggle_assistance(details)
 		"restore_actions":
@@ -731,39 +779,53 @@ func _toggle_music() -> void:
 	_save_settings()
 
 
-func _toggle_assistance(details: Dictionary) -> void:
-	if (
-		menu_layer.page != "assistance"
-		or details.get("key") not in ["share_experience", "full_growth", "infinite_action"]
-	):
-		return
-	var updated: Dictionary = settings.merged({details["key"]: details["value"]}, true)
+func _commit_settings_patch(patch: Dictionary) -> bool:
+	var updated: Dictionary = settings.merged(patch, true)
 	var saved: Dictionary = settings_store.write(updated)
-	if saved["ok"]:
-		settings = updated
-		apply_assistance()
-	else:
+	if not saved["ok"]:
 		_report_storage_error(saved)
+		return false
+	settings = updated
+	return true
+
+
+func _set_assistance_unlocked(unlocked: bool) -> void:
+	if is_assistance_unlocked() == unlocked:
+		return
+	if not _commit_settings_patch(SettingsStore.assistance_unlock_patch(unlocked)):
+		return
+	if not unlocked:
+		_assist_env_override = false
+	apply_assistance()
+	menu_layer.set_assistance(settings)
+	menu_layer.set_assistance_unlocked(unlocked)
+	world_map_screen.set_assistance_unlocked(unlocked)
+	menu_layer.set_notice("已开启辅助功能。" if unlocked else "已关闭辅助功能。", true)
+
+
+func _can_run_battle_assistance(expected_page: String) -> bool:
+	var in_battle: bool = battle_field_active and world.world_progress.is_empty()
+	var idle: bool = not busy and not title_screen.visible and not cutscene_player.visible
+	return is_assistance_unlocked() and idle and in_battle and menu_layer.page == expected_page
+
+
+func _toggle_assistance(details: Dictionary) -> void:
+	var key: Variant = details.get("key")
+	if not is_assistance_unlocked() or menu_layer.page != "assistance":
+		return
+	if key not in ["share_experience", "full_growth", "infinite_action"]:
+		return
+	if _commit_settings_patch({key: details["value"]}):
+		apply_assistance()
 	menu_layer.set_assistance(settings)
 
 
-func _can_run_battle_assist(expected_page: String) -> bool:
-	return (
-		not busy and not title_screen.visible and not cutscene_player.visible
-		and battle_field_active and world.world_progress.is_empty()
-		and menu_layer.page == expected_page
-	)
-
-
 func _handle_restore_actions() -> void:
-	if not _can_run_battle_assist("assistance"):
+	if not _can_run_battle_assistance("assistance"):
 		return
 	var result: Dictionary = battle.turns.restore_actions_with_assistance()
-	if not result["ok"]:
-		menu_layer.set_notice("请完成当前行动后重试。", true)
-		return
-	if result["units"].is_empty():
-		menu_layer.set_notice("当前没有待机角色。", true)
+	if not result["ok"] or result["units"].is_empty():
+		menu_layer.set_notice("请完成当前行动后重试。" if not result["ok"] else "当前没有待机角色。", true)
 		return
 	tactical.reset_selection()
 	map.set_units(battle.snapshot()["units"])
@@ -772,7 +834,7 @@ func _handle_restore_actions() -> void:
 
 
 func _handle_assisted_victory() -> void:
-	if not _can_run_battle_assist("confirm_victory"):
+	if not _can_run_battle_assistance("confirm_victory"):
 		return
 	var result: Dictionary = battle.turns.win_with_assistance()
 	if not result["ok"]:
