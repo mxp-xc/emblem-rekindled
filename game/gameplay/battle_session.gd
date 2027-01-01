@@ -21,8 +21,8 @@ const Summons = preload("res://gameplay/battle_summons.gd")
 const Spawner = preload("res://gameplay/battle_spawner.gd")
 const UnitRecord = preload("res://gameplay/unit_record.gd")
 const CampaignRules = preload("res://gameplay/campaign_rules.gd")
-const Statistics = preload("res://gameplay/chapter_statistics.gd")
 const Rewards = preload("res://gameplay/battle_rewards.gd")
+const SnapshotCodec = preload("res://gameplay/battle_snapshot_codec.gd")
 const CombatActions = preload("res://gameplay/battle_combat_actions.gd")
 const StaffActions = preload("res://gameplay/battle_staff_actions.gd")
 const SupportActions = preload("res://gameplay/battle_support_actions.gd")
@@ -38,44 +38,30 @@ var turns: RefCounted
 var phase: int:
 	get:
 		return _ctx.phase
-	set(value):
-		_ctx.phase = value
 
 var round_number: int:
 	get:
 		return _ctx.round_number
-	set(value):
-		_ctx.round_number = value
 
 var commander_id: int:
 	get:
 		return _ctx.commander_id
-	set(value):
-		_ctx.commander_id = value
 
 var command_policy: int:
 	get:
 		return _ctx.command_policy
-	set(value):
-		_ctx.command_policy = value
 
 var chapter_stats: Dictionary:
 	get:
 		return _ctx.chapter_stats
-	set(value):
-		_ctx.chapter_stats = value
 
 var gold: int:
 	get:
 		return _ctx.gold
-	set(value):
-		_ctx.gold = value
 
 var outcome: Dictionary:
 	get:
 		return _ctx.outcome
-	set(value):
-		_ctx.outcome = value
 
 var battle_id: String:
 	get:
@@ -196,27 +182,7 @@ func unit_information(id: int, instance_id: String = "") -> Dictionary:
 
 # 导出可持久化的完整战局快照字典。
 func snapshot() -> Dictionary:
-	var state: Dictionary = {
-		"phase": _ctx.phase,
-		"round": _ctx.round_number,
-		"commander": _ctx.commander_id,
-		"commandPolicy": _ctx.command_policy,
-		"chapterStats": _ctx.chapter_stats.duplicate(true),
-		"gold": _ctx.gold,
-		"outcome": _ctx.outcome.duplicate(true),
-		"nextActionId": _ctx.next_action_id,
-		"warehouse": _ctx.warehouse.duplicate(true),
-		"events": _ctx.events.duplicate(true),
-		"units": _ctx.units.values().duplicate(true),
-		"pending_move": _ctx.pending_move.duplicate(true),
-	}
-	if not _ctx.campaign.is_empty():
-		state["campaign"] = _ctx.campaign.duplicate(true)
-	if _ctx.clone_policy != null:
-		state["cloneState"] = _ctx.clone_state.duplicate(true)
-	if not _ctx.summon_state.is_empty():
-		state["summonState"] = _ctx.summon_state.duplicate(true)
-	return state
+	return SnapshotCodec.encode(_ctx)
 
 
 # 依据上一关或世界进度初始化本场战局的正式队伍、仓库、金钱与战役上下文。
@@ -259,152 +225,7 @@ func complete_event(event_id: String) -> void:
 
 # 严格校验并从战局快照恢复完整战场状态（原地重置共享 BattleMap 并重放已开宝箱）。
 func restore_snapshot(state: Dictionary) -> Dictionary:
-	if state.has("chapterStats") and not state["chapterStats"] is Dictionary:
-		return SchemaChecks.failure("INVALID_CHAPTER_STATS")
-	var statistics: Dictionary = Statistics.decode(state.get("chapterStats"))
-	if not statistics["ok"]:
-		return statistics
-	if not _ctx.campaign_rules.valid_context(state.get("campaign", {})):
-		return SchemaChecks.failure("INVALID_SAVE_CAMPAIGN")
-	var summon_registry: Dictionary = _ctx.record_content.get("summonCatalog", {}).get(
-		"registry", {}
-	)
-	var summons_check: Dictionary = Summons.saved_bindings(
-		summon_registry, _ctx.clone_records, state
-	)
-	if not summons_check["ok"]:
-		return summons_check
-	var clones_check: Dictionary = {}
-	if _ctx.clone_policy != null or state.has("cloneState"):
-		var temp_pool: Array = _ctx.record_content["rules"].get("chapterRules", {}).get(
-			"temporarySourcePool", []
-		)
-		var temp_bounds := (
-			Vector2i(int(temp_pool[0]), int(temp_pool[-1]))
-			if not temp_pool.is_empty()
-			else Vector2i(95, 104)
-		)
-		clones_check = Clones.saved_bindings(
-			_ctx.clone_policy, _ctx.clone_records, state, temp_bounds
-		)
-		if not clones_check["ok"]:
-			return clones_check
-	if not _events_valid(state.get("events")):
-		return SchemaChecks.failure("INVALID_SAVE_EVENTS")
-	if (
-		not SchemaChecks.int_in(state.get("phase"), 0, 0)
-		or not SchemaChecks.int_in(state.get("round"), 1, Constants.MAX_INT32)
-		or not (
-			SchemaChecks.int_in(state.get("commander"), -1, -1)
-			or _declared_unit_id(state.get("commander"))
-		)
-		or not SchemaChecks.int_in(state.get("nextActionId"), 1, Constants.MAX_INT32)
-	):
-		return SchemaChecks.failure("INVALID_SAVE_FLOW")
-	if (
-		not state.get("pending_move") is Dictionary
-		or not state["pending_move"].is_empty()
-		or not state.get("units") is Array
-		or state["units"].size() > _ctx.definitions.size()
-		or not state.get("warehouse") is Array
-		or state["warehouse"].size() > Constants.WAREHOUSE_CAPACITY
-	):
-		return SchemaChecks.failure("INVALID_SAVE_STATE")
-	if not state.get("outcome", {}) is Dictionary or not state.get("outcome", {}).is_empty():
-		return SchemaChecks.failure("INVALID_SAVE_OUTCOME")
-	if not SchemaChecks.int_in(state.get("gold", _ctx.initial_gold), 0, Constants.MAX_GOLD):
-		return SchemaChecks.failure("INVALID_SAVE_GOLD")
-	var candidate: Dictionary = {}
-	var occupied: Dictionary = {}
-	var held_ids: Dictionary = {}
-	for value: Variant in state["units"]:
-		if not value is Dictionary or not _declared_unit_id(value.get("id")):
-			return SchemaChecks.failure("INVALID_SAVE_UNIT")
-		var id: int = int(value["id"])
-		if not _ctx.definitions.has(id) or candidate.has(id):
-			return SchemaChecks.failure("INVALID_SAVE_IDENTITY")
-		var decoded: Dictionary = _ctx.unit_records.decode(value, held_ids)
-		if not decoded["ok"]:
-			return decoded
-		var current: Dictionary = decoded["unit"]
-		var cell := Vector2i(int(current["x"]), int(current["y"]))
-		if _ctx.alive(current):
-			if occupied.has(cell):
-				return SchemaChecks.failure("INVALID_SAVE_OCCUPANCY")
-			occupied[cell] = id
-		candidate[id] = current
-	for identity: int in _ctx.required_ids:
-		if not candidate.has(identity):
-			return SchemaChecks.failure("INVALID_SAVE_IDENTITY")
-	var campaign_data: Dictionary = state.get("campaign", {})
-	if campaign_data.has("chapterResult"):
-		var party: Array = []
-		for actor: Dictionary in candidate.values():
-			if actor["formal"]:
-				party.append(actor)
-		var result: Dictionary = Statistics.validate_result(
-			campaign_data["chapterResult"], party, statistics["stats"], true
-		)
-		if not result["ok"]:
-			return result
-	var warehouse: Array = state["warehouse"].duplicate(true)
-	if not _ctx.unit_records.validate_inventory(warehouse, held_ids):
-		return SchemaChecks.failure("INVALID_SAVE_WAREHOUSE")
-	if (
-		not SchemaChecks.is_int(state.get("commandPolicy", 0))
-		or not Enums.is_valid_command_policy(int(state.get("commandPolicy", 0)))
-	):
-		return SchemaChecks.failure("INVALID_SAVE_COMMAND")
-	var commander: int = int(state["commander"])
-	if (
-		commander >= 0
-		and (
-			not candidate.has(commander)
-			or not candidate[commander]["formal"]
-			or int(candidate[commander]["faction"]) != Enums.Faction.PLAYER
-		)
-	):
-		return SchemaChecks.failure("INVALID_SAVE_COMMANDER")
-	if not _ctx.battle_events.outcome(candidate.values(), int(state["round"])).is_empty():
-		return SchemaChecks.failure("SAVE_NOT_STABLE")
-	_ctx.outcome.clear()
-	_ctx.completion.clear()
-	_ctx.automatic_queue.clear()
-	_ctx.assignments.clear()
-	_ctx.units = candidate
-	_ctx.reorder_units()
-	if _ctx.clone_policy != null:
-		_ctx.clone_state = {
-			"nextGeneration": clones_check["nextGeneration"],
-			"bindings": clones_check["bindings"],
-		}
-	_ctx.summon_state = (
-		{
-			"nextGeneration": summons_check["nextGeneration"],
-			"bindings": summons_check["bindings"],
-		}
-		if state.has("summonState")
-		else {}
-	)
-	_ctx.campaign = campaign_data.duplicate(true)
-	for field: String in ["route", "worldStep"]:
-		if _ctx.campaign.has(field):
-			_ctx.campaign[field] = int(_ctx.campaign[field])
-	_ctx.events = state["events"].duplicate(true)
-	_ctx.battle_map.reset_tiles()
-	for location: Dictionary in _ctx.battle_map.locations:
-		if location["kind"] == "chest" and event_completed("location:" + location["id"]):
-			_ctx.battle_map.open_chest(location)
-	_ctx.warehouse = warehouse
-	_ctx.phase = int(state["phase"])
-	_ctx.round_number = int(state["round"])
-	_ctx.commander_id = commander
-	_ctx.gold = int(state.get("gold", _ctx.initial_gold))
-	_ctx.command_policy = int(state.get("commandPolicy", 0))
-	_ctx.chapter_stats = statistics["stats"]
-	_ctx.next_action_id = int(state["nextActionId"])
-	_ctx.pending_move.clear()
-	return {"ok": true}
+	return SnapshotCodec.restore(_ctx, state)
 
 
 # 导出当前瓦片地图状态副本（含已开宝箱更新后的 tiles 网格），供表现层渲染。
@@ -587,18 +408,3 @@ func _bind_content(content: Dictionary) -> void:
 	_ctx.summons = Summons.new(
 		content, _ctx.battle_map, _ctx.combat_rules, _ctx.item_rules, _ctx.roll
 	)
-
-
-func _events_valid(value: Variant) -> bool:
-	if not value is Dictionary:
-		return false
-	for event_id: Variant in value:
-		if not event_id is String or not value[event_id] is bool:
-			return false
-		if event_id.begins_with("location:") and not _ctx.battle_map.has_location_event(event_id):
-			return false
-	return true
-
-
-func _declared_unit_id(value: Variant) -> bool:
-	return SchemaChecks.nonnegative_int(value) and _ctx.definitions.has(int(value))

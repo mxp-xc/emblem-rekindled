@@ -2,6 +2,8 @@
 # 在 ChapterCatalog 首次加载时校验一次并缓存，支持 tileset 与全章节已绝对化的贴图路径。
 extends RefCounted
 
+const SchemaChecks = preload("res://core/schema_checks.gd")
+
 const RESOURCE_FIELDS: Array[String] = ["texture", "sprite"]
 
 
@@ -19,47 +21,51 @@ static func read_plan(
 		or path.get_extension() != "json"
 		or not path.contains("/authored/")
 	):
-		return _failure("图片替换表必须是authored目录内的绝对JSON路径")
+		return SchemaChecks.failure("INVALID_OVERRIDE_TABLE_PATH", {"path": str(path)})
 	var overrides: Variant = read_json.call(path)
 	if not overrides is Dictionary:
-		return _failure("图片替换表无法读取: " + path)
+		return SchemaChecks.failure("UNREADABLE_OVERRIDE_TABLE", {"path": path})
 	if overrides.is_empty():
 		return {"ok": true, "overrides": {}}
 	var referenced: Dictionary = {}
 	_collect(catalog_abs, referenced)
 	_collect(tileset, referenced)
 	if not chapter.get("battles") is Dictionary:
-		return _failure("图片替换表无法核对章内关卡索引")
+		return SchemaChecks.failure("INVALID_OVERRIDE_CHAPTER_BATTLES")
 	for battle_id: Variant in chapter["battles"]:
 		var def_path: Variant = chapter["battles"][battle_id]
 		if not def_path is String:
-			return _failure("图片替换表无法核对关卡路径: " + str(battle_id))
+			return SchemaChecks.failure("INVALID_OVERRIDE_BATTLE_REF", {"battleId": str(battle_id)})
 		var definition: Variant = read_json.call(def_path)
 		if (
 			not definition is Dictionary
 			or definition.get("battleId") != battle_id
 			or not definition.get("story") is String
 		):
-			return _failure("图片替换表无法核对关卡: " + str(battle_id))
+			return SchemaChecks.failure("INVALID_OVERRIDE_BATTLE_REF", {"battleId": str(battle_id)})
 		var story: Variant = read_json.call(definition.get("story", ""))
 		if not story is Dictionary:
-			return _failure("图片替换表无法核对剧情: " + str(battle_id))
+			return SchemaChecks.failure("INVALID_OVERRIDE_BATTLE_REF", {"battleId": str(battle_id)})
 		_collect(story, referenced)
 	var directory: String = path.get_base_dir() + "/"
 	for source: Variant in overrides:
 		var target: Variant = overrides[source]
 		if not _png_path(source) or not _png_path(target):
-			return _failure("图片替换只接受规范的绝对res://PNG路径")
+			return SchemaChecks.failure("INVALID_OVERRIDE_TEXTURE_PATH")
 		if not referenced.has(source):
-			return _failure("图片替换源未被本章引用: " + source)
+			return SchemaChecks.failure("UNREFERENCED_OVERRIDE_SOURCE", {"source": source})
 		if not target.begins_with(directory):
-			return _failure("替换图片必须位于替换表的authored目录: " + target)
+			return SchemaChecks.failure("OVERRIDE_TARGET_OUTSIDE_AUTHORED", {"target": target})
 		var source_size: Vector2i = _size(source)
 		var target_size: Vector2i = _size(target)
 		if source_size == Vector2i.ZERO or target_size == Vector2i.ZERO:
-			return _failure("图片替换资源不存在或不是Texture2D: %s -> %s" % [source, target])
+			return SchemaChecks.failure(
+				"MISSING_OVERRIDE_TEXTURE", {"source": source, "target": target}
+			)
 		if source_size != target_size:
-			return _failure("替换图片尺寸必须保持一致: %s -> %s" % [source, target])
+			return SchemaChecks.failure(
+				"OVERRIDE_DIMENSION_MISMATCH", {"source": source, "target": target}
+			)
 	return {"ok": true, "overrides": overrides.duplicate(true)}
 
 
@@ -115,7 +121,3 @@ static func _size(path: String) -> Vector2i:
 		return Vector2i.ZERO
 	var texture: Resource = ResourceLoader.load(path, "Texture2D")
 	return Vector2i(texture.get_size()) if texture is Texture2D else Vector2i.ZERO
-
-
-static func _failure(message: String) -> Dictionary:
-	return {"ok": false, "error": message}

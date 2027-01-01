@@ -5,19 +5,19 @@
 | 目的 | 入口 |
 | --- | --- |
 | 公共领域枚举、常量、校验、相机 | `game/core/`（`domain_enums.gd`、`domain_constants.gd`、`schema_checks.gd`、`viewport_camera.gd`） |
-| 战局聚合根、现代寻路、AI 与世界规则 | `game/gameplay/battle_session.gd`、`battle_map.gd`、`pathfinder.gd`、`tactical_ai.gd`、`world_session.gd` |
+| 战局聚合根、现代寻路、AI 与世界规则 | `game/gameplay/battle_session.gd`、`battle_snapshot_codec.gd`、`battle_map.gd`、`pathfinder.gd`、`tactical_ai.gd`、`world_session.gd` |
 | 原子 JSON 持久化、存档摘要与设置 | `game/persistence/`（`atomic_json_file.gd`、`save_store.gd`、`settings_store.gd`） |
 | 像素战棋 UI 设计系统与共享控件原语 | `game/ui/`（`pixel_tokens.gd`、`ui_assets.gd`、`pixel_theme.gd`、`navigable_view.gd`、`layout/`、`primitives/`、`feedback/`、`exchange_screen.gd`） |
-| 应用壳、章节目录与流程协调器 | `game/app/main.gd`、`game/app/catalog/`、`game/app/coordinators/`、`game/app/playtest_probe.gd` |
+| 应用壳、章节目录与流程协调器 | `game/app/main.gd`、`shell_wiring.gd`、`diagnostic_snapshot.gd`、`game/app/catalog/`（含 `battle_projector.gd`）、`game/app/coordinators/`、`game/app/playtest_probe.gd` |
 | 战场棋盘、范围高亮、HUD 与行动菜单 | `game/features/tactical_map/`（`tactical_map.gd`、`map_hud.gd`、`unit_menu.gd`、`item_actions.gd`、`target_selection.gd`、`unit_information.gd`） |
-| 世界大地图与整备商店界面 | `game/features/world/`（`world_map_screen.gd`、`inventory_screen.gd`） |
+| 世界大地图与整备商店界面 | `game/features/world/`（`world_map_screen.gd`、`world_map_canvas.gd`、`inventory_screen.gd`、`inventory_transactions.gd`） |
 | 标题、档槽、指挥官与系统菜单 | `game/features/menus/`（`title_screen.gd`、`save_slot_screen.gd`、`commander_screen.gd`、`game_menu.gd`） |
 | 序章、过场叙事、路线选择与章末统计 | `game/features/dialogue/cutscene_player.gd` |
 | 独立战斗运行时模拟、舞台与行动反馈 | `game/features/battle/`（`battle_simulator.gd`、`battle_scene_view.gd`、`map_presentation_director.gd`、`action_feedback.gd`、`growth_summary.gd`） |
 | 章节注册与内容入口 | `game/content/chapters.json`、`game/content/chapter_1/chapter.json` |
 | 黑盒行为测试与公共夹具 | `game/tests/test_*.gd`、`game/tests/support/` |
 | 工具命令与架构护栏 | `uv run er --help`、`uv run er check arch`、`uv run er workspace --help` |
-| 工具 CLI 与业务模块 | `tools/emblem_dev/cli.py` 组装 `commands/` 薄 CLI 入口；共用能力位于 `checks/`、`content/`、`qa/`、`delivery.py`、`workspace.py` |
+| 工具 CLI 与业务模块 | `tools/emblem_dev/cli.py` 组装 `commands/` 薄 CLI 入口；共用能力位于 `checks/`、`content/`（含 `native_sampler.py`）、`qa/`（含 `web_bridge.py`）、`delivery.py`、`workspace.py` |
 | 工具配套资源与行为测试 | `tools/resources/content/`（Java）、`godot/`、`web/`；`tests/tools/`；共用路径见 `tools/emblem_dev/paths.py` |
 | 跨关公共 Android QA、fixture/case 接入 | `uv run er qa android`，保护契约见 `docs/agents/verification.md` |
 | Web 真实输入与完整存储保护 | `tools/resources/web/chapter_web_harness.js`、`chapter_storage_api.js`、`chapter_storage_codec.js`；证据服务入口 `uv run er qa web-bridge` |

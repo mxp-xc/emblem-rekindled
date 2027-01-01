@@ -6,7 +6,6 @@ extends Control
 signal confirmed(configuration: Dictionary)
 
 const Enums = preload("res://core/domain_enums.gd")
-const FONT = preload("res://ui/fonts/NotoSansCJKsc-Regular.woff2")
 const NavigableView = preload("res://ui/navigable_view.gd")
 const PixelSoftkeyBar = preload("res://ui/primitives/pixel_softkey_bar.gd")
 const PixelStepper = preload("res://ui/primitives/pixel_stepper.gd")

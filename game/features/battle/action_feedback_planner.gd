@@ -4,6 +4,7 @@
 extends RefCounted
 
 const Enums = preload("res://core/domain_enums.gd")
+const UiAssets = preload("res://ui/ui_assets.gd")
 const LOGIC_UNITS: int = 50
 const GROWTH_ORDER: Array[String] = [
 	"maxHp", "strength", "skill", "speed", "magic", "defense", "luck", "move"
@@ -325,14 +326,13 @@ static func _attach_promotion_details(
 	for bit: int in range(EQUIP_MASK_NAMES.size()):
 		if mask & (1 << bit):
 			equipment.append(EQUIP_MASK_NAMES[bit])
-			var icon_id: String = str(interface["equipMaskIcons"][str(1 << bit)])
-			var texture: String = str(interface["textures"][icon_id]["texture"])
+			var icon: Dictionary = UiAssets.equip_mask_icon_entry(interface, 1 << bit)
 			(
 				equipment_icons
 				. append(
 					{
-						"id": icon_id,
-						"texture": "res://" + texture.trim_prefix("res://"),
+						"id": icon["id"],
+						"texture": icon["texture"],
 						"name": EQUIP_MASK_NAMES[bit],
 					}
 				)

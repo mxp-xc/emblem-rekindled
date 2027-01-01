@@ -8,7 +8,7 @@ from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from emblem_dev.commands.root import WebPreviewHandler
+from emblem_dev.delivery import WebPreviewHandler
 
 
 class WebPreviewTest(unittest.TestCase):

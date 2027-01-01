@@ -5,16 +5,22 @@ from typing import Annotated
 
 import typer
 
-from emblem_dev.commands.state import SPEED_HELP, speed_parameter
-from emblem_dev.qa import playtest
+from emblem_dev.qa import client, playtest
 
 app = typer.Typer()
+
+
+def _parse_speed(value: int) -> int:
+    try:
+        return client.validate_speed(value)
+    except ValueError as error:
+        raise typer.BadParameter(str(error)) from error
 
 
 @app.command("first-battle")
 def run_playtest(
     *,
-    speed: Annotated[int, typer.Option(callback=speed_parameter, help=SPEED_HELP)] = 32,
+    speed: Annotated[int, typer.Option(callback=_parse_speed, help=client.SPEED_HELP)] = 32,
     serial: str | None = None,
     apk: Path | None = None,
     keep_emulator: bool = False,

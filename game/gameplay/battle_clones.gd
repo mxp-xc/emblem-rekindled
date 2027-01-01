@@ -5,6 +5,7 @@ extends RefCounted
 const Constants = preload("res://core/domain_constants.gd")
 const Enums = preload("res://core/domain_enums.gd")
 const SchemaChecks = preload("res://core/schema_checks.gd")
+const Deployment = preload("res://gameplay/deployment_binder.gd")
 
 var _definition: Dictionary
 var _records: Array
@@ -728,7 +729,4 @@ static func _pool_overlaps_temporary(policy: Dictionary, temp_bounds: Vector2i) 
 
 
 static func _temporary_bounds(chapter_rules: Dictionary) -> Vector2i:
-	var pool: Array = chapter_rules.get("temporarySourcePool", [])
-	if pool.is_empty():
-		return Vector2i(95, 104)
-	return Vector2i(int(pool[0]), int(pool[-1]))
+	return Deployment.temporary_pool_bounds({"chapterRules": chapter_rules})

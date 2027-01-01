@@ -32,7 +32,7 @@ func read() -> Dictionary:
 		or int(data["version"]) != SETTINGS_VERSION
 		or not _valid(data)
 	):
-		return {"ok": false, "missing": false, "error": "设置文件损坏或版本不受支持"}
+		return {"ok": false, "missing": false, "error": "INVALID_SETTINGS_FILE"}
 	return {
 		"ok": true,
 		"missing": false,
@@ -50,7 +50,7 @@ func read() -> Dictionary:
 # 校验并原子写入最新设置字典。
 func write(settings: Dictionary) -> Dictionary:
 	if not _valid(settings):
-		return {"ok": false, "missing": false, "error": "设置值无效"}
+		return {"ok": false, "missing": false, "error": "INVALID_SETTINGS_VALUE"}
 	var payload: Dictionary = {
 		"version": SETTINGS_VERSION,
 		"volume": float(settings["volume"]),

@@ -1,5 +1,5 @@
 # 世界大地图规则会话模块。
-# 整合原 world_inventory、world_encounters 及曾泄露在 app/main.gd 中的金钱福利与特典关卡判定；
+# 整合原 world_inventory、world_encounters 及曾泄露在 app/main.gd 中的金钱福利与奖励关卡判定；
 # 所有关卡映射、遭遇频率、奖励数值均读取自 rules.json["chapterRules"]["worldRules"]。
 extends RefCounted
 
@@ -122,7 +122,7 @@ func grant_gold_benefit(progress: Dictionary) -> Dictionary:
 	return {"ok": true, "progress": next, "credited": int(next["gold"]) - before}
 
 
-# 检查当前世界进度是否允许开启特典关卡，并返回目标 battleId。
+# 检查当前世界进度是否允许开启奖励关卡，并返回目标 battleId。
 func bonus_battle_status(progress: Dictionary, already_used: bool) -> Dictionary:
 	var bonus: Dictionary = _world_rules.get("bonusBattle", {})
 	var battle_id: String = str(bonus.get("battleId", ""))
@@ -289,6 +289,43 @@ func sale_price(held: Dictionary) -> int:
 
 # 校验角色在世界整备界面是否可装备指定物品。
 func can_equip(owner: Dictionary, held: Dictionary) -> bool:
+	return _inventory.can_equip(owner, held)
+
+
+# 一次性构建世界整备/商店界面所需的商品列表、装备资格与出售折价元数据。
+func build_inventory_view_meta(progress: Dictionary) -> Dictionary:
+	var equip_map: Dictionary = {}
+	var sale_prices: Dictionary = {}
+	var stock_normal: Array[Dictionary] = shop_stock(progress, false)
+	var stock_special: Array[Dictionary] = shop_stock(progress, true)
+	for held: Dictionary in progress.get("warehouse", []):
+		sale_prices[str(held["id"])] = sale_price(held)
+	for member: Dictionary in progress.get("party", []):
+		var uid: String = str(int(member["id"]))
+		var member_equip: Dictionary = {}
+		for held: Dictionary in member.get("inventory", []):
+			member_equip[str(held["id"])] = _can_equip_or_use(member, held)
+			sale_prices[str(held["id"])] = sale_price(held)
+		for held: Dictionary in progress.get("warehouse", []):
+			member_equip[str(held["id"])] = _can_equip_or_use(member, held)
+		for stock_list: Array in [stock_normal, stock_special]:
+			for item: Dictionary in stock_list:
+				var tid_key: String = "tpl:" + str(int(item["templateId"]))
+				member_equip[tid_key] = _can_equip_or_use(member, item)
+		equip_map[uid] = member_equip
+	return {
+		"shopStockNormal": stock_normal,
+		"shopStockSpecial": stock_special,
+		"canEquip": equip_map,
+		"salePrices": sale_prices,
+	}
+
+
+func _can_equip_or_use(owner: Dictionary, held: Dictionary) -> bool:
+	var tid: int = int(held.get("templateId", 0))
+	var definition: Dictionary = _items.get(tid, {})
+	if (int(definition.get("categoryMask", 0)) & Enums.WeaponCategory.ITEM) != 0:
+		return true
 	return _inventory.can_equip(owner, held)
 
 

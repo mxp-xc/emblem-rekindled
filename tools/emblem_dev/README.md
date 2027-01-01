@@ -81,10 +81,10 @@ uv run er qa android --help
 
 | 命令                      | 参数、覆盖与输出                                                                             |
 | ------------------------- | -------------------------------------------------------------------------------------------- |
-| `er check arch`           | 可重复 `--rule`（`ARCH-01`..`ARCH-05`）；校验 GDScript/Python 分层、测试黑盒接缝、豁免与 UID |
+| `er check arch`           | 可重复 `--rule`（`ARCH-01`..`ARCH-07`）；校验分层、薄 CLI、黑盒接缝、豁免、UID、UI 设计系统与错误码 |
 | `er check quick`          | 无参数；lint 与工具测试各一次                                                                |
 | `er check full`           | 可选 `--output PATH`；依次 lint、工具测试、游戏检查各一次，首次失败停止                      |
-| `er check lint`           | 无参数；GDScript、Python、Prettier、test helpers 与 `ARCH-01..05` 架构护栏联合检查           |
+| `er check lint`           | 无参数；GDScript、Python、Prettier、test helpers 与 `ARCH-01..07` 架构护栏联合检查           |
 | `er check tools`          | 无参数；工具行为测试                                                                         |
 | `er check helpers`        | 无参数；Godot 测试 helper 使用边界                                                           |
 | `er check parse`          | 可选 `--timings PATH`；导入资源、批量解析脚本                                                |
@@ -133,7 +133,7 @@ uv run er check restore-config
 游戏行为测试按职责分层组织在 `game/tests/test_*.gd`，严格遵守 `ARCH-03` 黑盒测试接缝（禁止访问跨对象私有 `._*` 成员）：
 - 领域与算法：`test_core_contracts.gd`、`test_battle_map_and_pathfinder.gd`、`test_combat_and_progression.gd`、`test_items_staves_and_support.gd`、`test_tactical_ai.gd`、`test_battle_turn_flow_and_events.gd`、`test_world_session.gd`、`test_save_store_and_persistence.gd`。
 - 章节目录、战斗模拟与 UI 设计系统：`test_catalog_and_all_battles.gd`（全章 20 关分支与遭遇战表驱动验证）、`test_battle_simulator.gd`、`test_ui_design_system.gd`。
-- 端到端场景流程：`test_main_scene_flow.gd`、`test_world_and_inventory_ui.gd`、`test_campaign_progression.gd`。
+- 端到端场景流程：`test_app_shell_and_navigation.gd`、`test_battlefield_interaction_e2e.gd`、`test_campaign_progression.gd`。
 用户记录的备份与恢复、引擎配置独占规则继续按[验证规则](../../docs/agents/verification.md)执行。
 
 ## 构建、预览与实际版本验证

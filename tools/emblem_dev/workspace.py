@@ -3,10 +3,13 @@
 import os
 import shutil
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
 from .paths import ROOT
+
+LOCAL_FILES = ("AGENTS.local.md",)
 
 CONFIGURATION = (
     "pyproject.toml",
@@ -129,3 +132,81 @@ def install_hooks(root: Path = ROOT) -> None:
     if result.returncode:
         raise RuntimeError(result.stderr)
     print("Repository hook path configured; commit and push do not run checks automatically")
+
+
+def status() -> None:
+    """Print read-only dependency, executable, and CodeGraph status for this checkout."""
+    root = ROOT
+    print(f"Checkout: {root}\nBootstrap source: {Path(__file__).resolve()}")
+    print(f"Python executable: {sys.executable}\nPython prefix: {sys.prefix}")
+    for name in (".venv", "node_modules"):
+        path = root / name
+        state = (
+            f"link -> {path.readlink()}"
+            if path.is_symlink()
+            else (
+                "directory" if path.is_dir() else "missing" if not path.exists() else "invalid file"
+            )
+        )
+        print(f"{name}: {state}")
+    for name in (".venv/bin/python", ".venv/bin/ruff", "node_modules/.bin/prettier"):
+        path = root / name
+        available = path.is_file() and os.access(path, os.X_OK)
+        print(f"{name}: {'available' if available else 'missing or not executable'}")
+    print(f"CodeGraph: {'present' if (root / '.codegraph').is_dir() else 'absent'}")
+
+
+def reuse_js(source: Path) -> Path:
+    """Create a validated symlink to a compatible node_modules directory in another checkout."""
+    root = checkout(ROOT)
+    source = checkout(source)
+    destination = root / "node_modules"
+    if destination.exists() or destination.is_symlink():
+        raise FileExistsError(f"Refusing to replace {destination}")
+    compatible_js(root, source)
+    ignored(root, ("node_modules",))
+    destination.symlink_to(source / "node_modules", target_is_directory=True)
+    return destination
+
+
+def copy_local(source: Path) -> list[Path]:
+    """Copy whitelisted local configuration files from a distinct checkout without overwriting."""
+    root, source = checkout(ROOT), checkout(source)
+    if source == root:
+        raise ValueError("Local configuration source must be a distinct checkout")
+    # Preflight the complete whitelist before creating any destination.
+    for name in LOCAL_FILES:
+        origin, destination = source / name, root / name
+        if origin.is_symlink() or not origin.is_file():
+            raise ValueError(f"Missing real local configuration file: {origin}")
+        if destination.exists() or destination.is_symlink():
+            raise FileExistsError(f"Refusing to replace {destination}")
+    ignored(root, LOCAL_FILES)
+    created: list[Path] = []
+    try:
+        for name in LOCAL_FILES:
+            destination = root / name
+            with destination.open("xb") as stream:
+                created.append(destination)
+                stream.write((source / name).read_bytes())
+    except BaseException:
+        for destination in reversed(created):
+            destination.unlink()
+        raise
+    return created
+
+
+def fragments(text: str, needle: str, *, radius: int = 160, limit: int = 5) -> list[str]:
+    """Extract bounded, single-line context fragments around occurrences of needle."""
+    if not needle or not 0 <= radius <= 500 or not 1 <= limit <= 20 or len(needle) > 200:
+        raise ValueError("Use a nonempty needle (<=200 chars), radius 0..500 and limit 1..20")
+    result = []
+    cursor = 0
+    while len(result) < limit:
+        offset = text.find(needle, cursor)
+        if offset < 0:
+            break
+        start, end = max(0, offset - radius), min(len(text), offset + len(needle) + radius)
+        result.append(f"offset {offset}: " + text[start:end].replace("\n", "\\n"))
+        cursor = offset + len(needle)
+    return result

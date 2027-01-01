@@ -1,18 +1,70 @@
 # 世界大地图流程、整备商店、遭遇战、跨章存档槽位与章节通关结算协调器。
-# 消费 WorldSession 领域规则、SaveStore.list_slot_summaries() 毫秒级摘要头与 ChapterSession 水合入口，
-# 使 WorldMapScreen / WorldInventoryScreen / CutscenePlayer 完全不反向依赖 gameplay/。
+# 通过强类型 Config 绑定世界/存档界面与宿主窄回调，彻底消除无类型 _shell 引用与跨协调器直连。
 extends RefCounted
 
 const ChapterCatalog = preload("res://app/catalog/chapter_catalog.gd")
 const ChapterSession = preload("res://app/catalog/chapter_session.gd")
-const Enums = preload("res://core/domain_enums.gd")
+const BattleSession = preload("res://gameplay/battle_session.gd")
 const ChapterStatistics = preload("res://gameplay/chapter_statistics.gd")
 const DeploymentContext = preload("res://gameplay/deployment_context.gd")
 const WorldSession = preload("res://gameplay/world_session.gd")
+const SaveStore = preload("res://persistence/save_store.gd")
+const SettingsStore = preload("res://persistence/settings_store.gd")
+const CutscenePlayer = preload("res://features/dialogue/cutscene_player.gd")
+const GameMenu = preload("res://features/menus/game_menu.gd")
+const SaveSlotScreen = preload("res://features/menus/save_slot_screen.gd")
+const TitleScreen = preload("res://features/menus/title_screen.gd")
+const MapHud = preload("res://features/tactical_map/map_hud.gd")
+const UnitMenu = preload("res://features/tactical_map/unit_menu.gd")
+const WorldInventoryScreen = preload("res://features/world/inventory_screen.gd")
+const WorldMapScreen = preload("res://features/world/world_map_screen.gd")
+
+
+# 世界与存档协调器强类型装配配置。
+class Config:
+	var world_map_screen: WorldMapScreen
+	var world_inventory_screen: WorldInventoryScreen
+	var save_slots: SaveSlotScreen
+	var cutscene_player: CutscenePlayer
+	var title_screen: TitleScreen
+	var menu_layer: GameMenu
+	var map_hud: MapHud
+	var menu_button: Button
+	var unit_panel: UnitMenu
+	var save_store: SaveStore
+	var settings_store: SettingsStore
+	# () -> bool：宿主是否处于忙碌锁态
+	var is_busy: Callable
+	# (bool) -> void：设置宿主忙碌锁态
+	var set_busy: Callable
+	# (bool) -> void：设置战场是否激活
+	var set_battlefield_active: Callable
+	# () -> void：清空战场选中与目标临时态
+	var reset_tactical_selection: Callable
+	# (next_content: Dictionary, next_battle: BattleSession = null) -> void：换关原地重绑
+	var adopt_content: Callable
+	# async (opened: Dictionary, initial_zoom: bool, intro: bool) -> bool：开场编排（须 await）
+	var enter_battle_opening: Callable
+	# (restored_battle: BattleSession) -> void：切入可操作战局态
+	var resume_battle: Callable
+	# () -> void：切回标题页
+	var show_title: Callable
+	# () -> void：解锁并播放背景音乐
+	var unlock_music: Callable
+	# () -> void：刷新底层地图遮挡状态
+	var sync_map_occlusion: Callable
+	# () -> Dictionary：读取当前设置字典
+	var get_settings: Callable
+	# (Dictionary) -> void：回写更新后的设置字典
+	var set_settings: Callable
+
 
 var world_progress: Dictionary = {}
-var world_session: RefCounted
-var _shell: Control
+var world_session: WorldSession
+
+var _cfg: Config
+var _content: Dictionary = {}
+var _battle: BattleSession
 var _deployment_context: Variant = null
 var _slot_operation: String = "load"
 var _played_seconds: float = -1.0
@@ -21,15 +73,17 @@ var _world_encounter: Dictionary = {}
 var _world_encounter_rng := RandomNumberGenerator.new()
 
 
-# 绑定宿主 AppShell 并按当前章节规则构建 WorldSession。
-func _init(shell: Control) -> void:
-	_shell = shell
+# 绑定强类型世界协调器装配配置。
+func _init(cfg: Config) -> void:
+	_cfg = cfg
 	_world_encounter_rng.randomize()
 
 
-# 切换章节/关卡后重新绑定当前章节规则对应的 WorldSession。
-func rebind_rules(rules: Dictionary) -> void:
-	world_session = WorldSession.new(rules)
+# 切换章节/关卡后重绑最新只读内容、战局引用与 WorldSession。
+func rebind(next_content: Dictionary, next_battle: BattleSession) -> void:
+	_content = next_content
+	_battle = next_battle
+	world_session = WorldSession.new(next_content["rules"])
 
 
 # 累计正式队伍跨关部署上下文（保留未上场/已培养角色的持久化属性）。
@@ -66,93 +120,95 @@ func active_encounter_marker() -> Variant:
 
 # 每帧推进游玩计时与世界大地图定时遭遇刷新。
 func tick(delta: float, app_paused: bool) -> void:
-	if _played_seconds >= 0 and not app_paused and not _shell.title_screen.visible:
+	if _played_seconds >= 0 and not app_paused and not _cfg.title_screen.visible:
 		_played_seconds += delta / Engine.time_scale
 	if (
 		not _world_encounter.is_empty()
 		and not app_paused
 		and not _world_transitioning
-		and _shell.world_map_screen.world_active
-		and _shell.world_map_screen.world_ready
-		and not _shell.world_map_screen.is_menu_open()
-		and not _shell.cutscene_player.visible
-		and not _shell.save_slots.visible
-		and not _shell.world_inventory_screen.visible
+		and _cfg.world_map_screen.world_active
+		and _cfg.world_map_screen.world_ready
+		and not _cfg.world_map_screen.is_menu_open()
+		and not _cfg.cutscene_player.visible
+		and not _cfg.save_slots.visible
+		and not _cfg.world_inventory_screen.visible
 	):
 		_update_world_encounter(Time.get_ticks_msec())
 
 
 # 展示关卡胜利后的世界大地图状态并初始化遭遇计时。
 func show_completed_progress(progress: Dictionary, guidance: bool = false) -> void:
-	_shell.busy = true
-	_shell.battle_field_active = false
-	_shell.tactical.reset_selection()
+	_cfg.set_busy.call(true)
+	_cfg.set_battlefield_active.call(false)
+	_cfg.reset_tactical_selection.call()
 	world_progress = progress.duplicate(true)
-	_shell.save_slots.hide()
-	_shell.world_inventory_screen.hide()
-	_shell.title_screen.hide()
-	_shell.menu_layer.hide()
-	_shell.unit_panel.hide()
-	_shell.map_hud.hide()
-	_shell.menu_button.hide()
+	_cfg.save_slots.hide()
+	_cfg.world_inventory_screen.hide()
+	_cfg.title_screen.hide()
+	_cfg.menu_layer.hide()
+	_cfg.unit_panel.hide()
+	_cfg.map_hud.hide()
+	_cfg.menu_button.hide()
+	var current_settings: Dictionary = _cfg.get_settings.call()
 	var bonus_info: Dictionary = world_session.bonus_battle_status(
-		progress, bool(_shell.settings.get("bonus_battle_used", false))
+		progress, bool(current_settings.get("bonus_battle_used", false))
 	)
 	var bonus_ok: bool = (
 		bool(bonus_info["available"])
-		and _shell.content["entry"].get("battles", {}).has(bonus_info["battleId"])
+		and _content["entry"].get("battles", {}).has(bonus_info["battleId"])
 	)
-	await _shell.world_map_screen.show_world(progress, guidance, bonus_ok)
-	_shell.input_router.sync_map_occlusion()
+	await _cfg.world_map_screen.show_world(progress, guidance, bonus_ok)
+	_cfg.sync_map_occlusion.call()
 	_world_encounter = {"lastCheckMs": Time.get_ticks_msec(), "marker": null}
-	_shell.world_map_screen.set_world_encounter(null, {})
+	_cfg.world_map_screen.set_world_encounter(null, {})
 
 
 # 为 CutscenePlayer 生成纯文本章节通关统计与评定序列，避免 dialogue 层依赖 gameplay/。
 func present_chapter_result(progress: Dictionary, full: bool = true) -> void:
 	var summary_steps: Array[Dictionary] = _build_chapter_result_steps(progress)
 	if full:
-		var end_seq_name: String = str(_shell.content["story"]["chapterEnd"]["sequence"])
-		var raw_sequence: Array = _shell.content["story"]["sequences"][end_seq_name]
+		var end_seq_name: String = str(_content["story"]["chapterEnd"]["sequence"])
+		var raw_sequence: Array = _content["story"]["sequences"][end_seq_name]
 		var expanded: Array[Dictionary] = []
 		for step: Dictionary in raw_sequence:
 			if step["kind"] in ["chapterParty", "chapterSummary", "chapterRating"]:
 				expanded.append_array(_steps_for_chapter_kind(step["kind"], progress))
 			else:
 				expanded.append(step)
-		await _shell.cutscene_player.play(expanded, {}, true)
+		await _cfg.cutscene_player.play(expanded, {}, true)
 	else:
-		await _shell.cutscene_player.play(summary_steps, {}, true)
+		await _cfg.cutscene_player.play(summary_steps, {}, true)
 
 
-# 处理世界地图指令栏操作（整备/特典关卡/存读档/金币福利/查看通关记录/回标题）。
+# 处理世界地图指令栏操作（整备/奖励关卡/存读档/金币福利/查看通关记录/回标题）。
 func on_world_action(kind: String) -> void:
 	if (
-		not _shell.world_map_screen.world_active
-		or not _shell.world_map_screen.world_ready
-		or _shell.cutscene_player.visible
-		or _shell.save_slots.visible
+		not _cfg.world_map_screen.world_active
+		or not _cfg.world_map_screen.world_ready
+		or _cfg.cutscene_player.visible
+		or _cfg.save_slots.visible
 		or world_progress.is_empty()
 	):
 		return
 	if kind in ["save", "load"]:
 		open_save_slots(kind)
 	elif kind == "inventory":
-		_shell.world_map_screen.close_menu()
+		_cfg.world_map_screen.close_menu()
 		_present_world_inventory(world_progress)
 	elif kind == "chapter_record" and bool(world_progress.get("chapterCompleted", false)):
 		await present_chapter_result(world_progress, false)
 		await show_completed_progress(world_progress, false)
 	elif kind == "bonus":
+		var current_settings: Dictionary = _cfg.get_settings.call()
 		var bonus_info: Dictionary = world_session.bonus_battle_status(
-			world_progress, bool(_shell.settings.get("bonus_battle_used", false))
+			world_progress, bool(current_settings.get("bonus_battle_used", false))
 		)
 		if (
 			bool(bonus_info["available"])
-			and _shell.content["entry"].get("battles", {}).has(bonus_info["battleId"])
+			and _content["entry"].get("battles", {}).has(bonus_info["battleId"])
 		):
 			_world_transitioning = true
-			if await _shell.world_map_screen.confirm_bonus_battle():
+			if await _cfg.world_map_screen.confirm_bonus_battle():
 				await _open_world_battle(
 					bonus_info["battleId"], world_progress.duplicate(true), true
 				)
@@ -161,14 +217,14 @@ func on_world_action(kind: String) -> void:
 		var granted: Dictionary = world_session.grant_gold_benefit(world_progress)
 		var received: int = int(granted["credited"])
 		if received == 0:
-			await _shell.world_map_screen.show_world_notice("资金已达到上限。")
+			await _cfg.world_map_screen.show_world_notice("资金已达到上限。")
 			return
 		_commit_world_progress(granted["progress"])
-		await _shell.world_map_screen.show_world_notice(
+		await _cfg.world_map_screen.show_world_notice(
 			"获得%d金币。现有资金：%d。" % [received, int(world_progress["gold"])]
 		)
 	elif kind == "title":
-		_shell.show_title()
+		_cfg.show_title.call()
 
 
 # 处理玩家在世界大地图上选择并确认前往指定节点。
@@ -176,17 +232,17 @@ func on_world_node(node_id: int) -> void:
 	if (
 		_world_transitioning
 		or world_progress.is_empty()
-		or not _shell.world_map_screen.world_ready
-		or _shell.save_slots.visible
-		or _shell.world_inventory_screen.visible
+		or not _cfg.world_map_screen.world_ready
+		or _cfg.save_slots.visible
+		or _cfg.world_inventory_screen.visible
 	):
 		return
-	var route: Array = _shell.content["story"]["world"]["routes"][int(world_progress["route"])]
+	var route: Array = _content["story"]["world"]["routes"][int(world_progress["route"])]
 	var step: int = int(world_progress.get("worldStep", 1))
 	var current: int = int(world_progress.get("worldLocation", world_progress["worldNode"]))
 	var travel_path: Variant = WorldSession.travel_nodes(route, current, node_id)
 	if not travel_path is Array:
-		await _shell.world_map_screen.show_world_notice("地点无法到达，当前进度已保留。")
+		await _cfg.world_map_screen.show_world_notice("地点无法到达，当前进度已保留。")
 		return
 	var stop_node: int = -1
 	var marker: Variant = _world_encounter.get("marker")
@@ -199,12 +255,12 @@ func on_world_node(node_id: int) -> void:
 		await _travel_to_visited_node(travel_path, stop_node, marker)
 		return
 	if step >= route.size() or int(route[step]) != node_id:
-		await _shell.world_map_screen.show_world_notice("请选择路线中亮起的下一目标。")
+		await _cfg.world_map_screen.show_world_notice("请选择路线中亮起的下一目标。")
 		return
 	if stop_node >= 0:
 		_world_transitioning = true
-		if await _shell.world_map_screen.confirm_travel(node_id):
-			var travel: Dictionary = await _shell.world_map_screen.travel_along(
+		if await _cfg.world_map_screen.confirm_travel(node_id):
+			var travel: Dictionary = await _cfg.world_map_screen.travel_along(
 				travel_path, true, stop_node
 			)
 			if travel["ok"] and travel["interrupted"]:
@@ -213,7 +269,7 @@ func on_world_node(node_id: int) -> void:
 				_commit_world_progress(visited)
 				await _enter_world_encounter(int(travel["node"]), int(marker["classId"]))
 			else:
-				await _shell.world_map_screen.show_world_notice("地点无法到达，当前进度已保留。")
+				await _cfg.world_map_screen.show_world_notice("地点无法到达，当前进度已保留。")
 		_world_transitioning = false
 		return
 	await _enter_next_story_battle(node_id, travel_path)
@@ -221,51 +277,49 @@ func on_world_node(node_id: int) -> void:
 
 # 处理世界整备界面命令（商店开店/买卖、仓库存取、队伍交换与退出整理）。
 func on_world_inventory_command(operation: String, details: Dictionary) -> void:
-	if not _shell.world_inventory_screen.visible or not _shell.world_map_screen.world_active:
+	if not _cfg.world_inventory_screen.visible or not _cfg.world_map_screen.world_active:
 		return
 	var result: Dictionary = world_session.apply_inventory(world_progress, operation, details)
 	if result["ok"] and result["progress"] != world_progress:
 		_commit_world_progress(result["progress"])
-	_shell.world_inventory_screen.complete(
-		result, world_progress, _inventory_view_meta(world_progress)
+	_cfg.world_inventory_screen.complete(
+		result, world_progress, world_session.build_inventory_view_meta(world_progress)
 	)
 
 
 # 保存当前进行中的战局中断进度（写入带 summary 头的原子 JSON，不重开 Session）。
 func save_battle() -> bool:
-	if _shell.busy:
+	if bool(_cfg.is_busy.call()):
 		return false
-	var battle_name: String = str(_shell.content["story"].get("battleName", {}).get("text", ""))
-	var result: Dictionary = _shell.save_store.write_battle(
-		_shell.battle, battle_name, play_minutes()
-	)
+	var battle_name: String = str(_content["story"].get("battleName", {}).get("text", ""))
+	var result: Dictionary = _cfg.save_store.write_battle(_battle, battle_name, play_minutes())
 	if not result["ok"]:
 		push_error(result["error"])
-		_shell.menu_layer.set_notice("当前进度无法保存，请完成行动后重试。")
+		_cfg.menu_layer.set_notice("当前进度无法保存，请完成行动后重试。")
 		return false
-	_shell.menu_layer.set_notice("进度已保存。", true)
+	_cfg.menu_layer.set_notice("进度已保存。", true)
 	return true
 
 
 # 从中断续玩存档恢复战局或世界进度（经 SaveStore.read_raw + ChapterSession.hydrate_save）。
 func load_continue_game() -> void:
-	if not _shell.title_screen.visible or _shell.title_screen.prologue.visible:
+	if not _cfg.title_screen.visible or _cfg.title_screen.prologue.visible:
 		return
-	_shell.unlock_music()
-	var envelope: Dictionary = _shell.save_store.read_raw()
+	_cfg.unlock_music.call()
+	var envelope: Dictionary = _cfg.save_store.read_raw()
 	var result: Dictionary = ChapterSession.new().hydrate_save(envelope)
 	if result["ok"]:
-		_shell.adopt_content(result["content"], result.get("battle"))
+		_cfg.adopt_content.call(result["content"], result.get("battle"))
 		if result.has("progress"):
 			accumulate_deployment_context(result["progress"]["party"])
 			_played_seconds = float(result["progress"].get("elapsedMinutes", -1)) * 60.0
 			await show_completed_progress(result["progress"])
 		else:
 			_played_seconds = float(result.get("elapsedMinutes", -1)) * 60.0
-			_shell.resume_battle(result["battle"])
+			_cfg.resume_battle.call(result["battle"])
 	else:
 		push_error(str(result.get("error", "LOAD_FAILED")))
-		_shell.title_screen.show_message("存档无法读取，原记录已保留。")
+		_cfg.title_screen.show_message("存档无法读取，原记录已保留。")
 
 
 # 打开 4 槽位存/读档界面，使用 SaveStore.list_slot_summaries() 毫秒级渲染摘要，零全章重演。
@@ -273,15 +327,15 @@ func open_save_slots(operation: String) -> void:
 	if operation == "save" and world_progress.is_empty():
 		return
 	_slot_operation = operation
-	_shell.save_slots.present(operation, describe_save_slots())
-	_shell.input_router.sync_map_occlusion()
+	_cfg.save_slots.present(operation, describe_save_slots())
+	_cfg.sync_map_occlusion.call()
 
 
 # 将 SaveStore 轻量摘要头格式化为 SaveSlotScreen 展示卡片数据（<1ms）。
 func describe_save_slots() -> Array[Dictionary]:
 	var records: Array[Dictionary] = []
-	var nodes: Array = _shell.content["story"]["world"]["nodes"]
-	for entry: Dictionary in _shell.save_store.list_slot_summaries():
+	var nodes: Array = _content["story"]["world"]["nodes"]
+	for entry: Dictionary in _cfg.save_store.list_slot_summaries():
 		var status: String = str(entry["status"])
 		if status == "empty":
 			records.append({"status": "empty"})
@@ -322,67 +376,39 @@ func describe_save_slots() -> Array[Dictionary]:
 func accept_save_slot(slot: int) -> void:
 	if _slot_operation == "save":
 		var progress: Dictionary = _world_snapshot()
-		var nodes: Array = _shell.content["story"]["world"]["nodes"]
+		var nodes: Array = _content["story"]["world"]["nodes"]
 		var loc_idx: int = int(progress.get("worldLocation", progress["worldNode"]))
 		var loc_name: String = str(nodes[loc_idx]["name"]) if loc_idx < nodes.size() else ""
-		var written: Dictionary = _shell.save_store.write_slot(
+		var written: Dictionary = _cfg.save_store.write_slot(
 			slot, progress, {"locationName": loc_name}
 		)
 		if not written["ok"]:
 			push_warning(str(written))
-			_shell.save_slots.show_error("存档无法写入，原记录已保留。")
+			_cfg.save_slots.show_error("存档无法写入，原记录已保留。")
 			return
 		world_progress = progress
-		_shell.save_slots.refresh(describe_save_slots())
+		_cfg.save_slots.refresh(describe_save_slots())
 		return
-	var envelope: Dictionary = _shell.save_store.read_slot_raw(slot)
+	var envelope: Dictionary = _cfg.save_store.read_slot_raw(slot)
 	var result: Dictionary = ChapterSession.new().hydrate_save(envelope)
 	if not result["ok"]:
 		push_warning(str(result))
-		_shell.save_slots.show_error("存档无法读取，原记录已保留。")
+		_cfg.save_slots.show_error("存档无法读取，原记录已保留。")
 		return
 	_played_seconds = float(result["progress"].get("elapsedMinutes", -1)) * 60.0
-	_shell.adopt_content(result["content"])
+	_cfg.adopt_content.call(result["content"], null)
 	accumulate_deployment_context(result["progress"]["party"])
 	await show_completed_progress(result["progress"])
 
 
 func _present_world_inventory(progress: Dictionary) -> void:
-	_shell.world_inventory_screen.present(progress, _inventory_view_meta(progress))
-	_shell.input_router.sync_map_occlusion()
-
-
-func _inventory_view_meta(progress: Dictionary) -> Dictionary:
-	var equip_map: Dictionary = {}
-	var sale_prices: Dictionary = {}
-	var stock_normal: Array[Dictionary] = world_session.shop_stock(progress, false)
-	var stock_special: Array[Dictionary] = world_session.shop_stock(progress, true)
-	for member: Dictionary in progress.get("party", []):
-		var uid: String = str(int(member["id"]))
-		var member_equip: Dictionary = {}
-		for held: Dictionary in member.get("inventory", []):
-			member_equip[str(held["id"])] = world_session.can_equip(member, held)
-			sale_prices[str(held["id"])] = world_session.sale_price(held)
-		for held: Dictionary in progress.get("warehouse", []):
-			member_equip[str(held["id"])] = world_session.can_equip(member, held)
-		for stock_list: Array in [stock_normal, stock_special]:
-			for item: Dictionary in stock_list:
-				var tid_key: String = "tpl:" + str(int(item["templateId"]))
-				member_equip[tid_key] = world_session.can_equip(member, item)
-		equip_map[uid] = member_equip
-	return {
-		"shopStockNormal": stock_normal,
-		"shopStockSpecial": stock_special,
-		"canEquip": equip_map,
-		"salePrices": sale_prices,
-	}
+	_cfg.world_inventory_screen.present(progress, world_session.build_inventory_view_meta(progress))
+	_cfg.sync_map_occlusion.call()
 
 
 func _travel_to_visited_node(travel_path: Array, stop_node: int, marker: Variant) -> void:
 	_world_transitioning = true
-	var travel: Dictionary = await _shell.world_map_screen.travel_along(
-		travel_path, false, stop_node
-	)
+	var travel: Dictionary = await _cfg.world_map_screen.travel_along(travel_path, false, stop_node)
 	if travel["ok"]:
 		var visited: Dictionary = world_progress.duplicate(true)
 		visited["worldLocation"] = int(travel["node"])
@@ -391,17 +417,17 @@ func _travel_to_visited_node(travel_path: Array, stop_node: int, marker: Variant
 			await _enter_world_encounter(int(travel["node"]), int(marker["classId"]))
 	else:
 		push_error(str(travel))
-		await _shell.world_map_screen.show_world_notice("地点无法保存，当前进度已保留。")
+		await _cfg.world_map_screen.show_world_notice("地点无法保存，当前进度已保留。")
 	_world_transitioning = false
 
 
 func _enter_next_story_battle(node_id: int, travel_path: Array) -> void:
 	var next_id: String = world_session.battle_id_for_node(node_id)
-	if not _shell.content["entry"].get("battles", {}).has(next_id):
-		await _shell.world_map_screen.show_world_notice("这一关卡内容尚在制作，当前进度已保留。")
+	if not _content["entry"].get("battles", {}).has(next_id):
+		await _cfg.world_map_screen.show_world_notice("这一关卡内容尚在制作，当前进度已保留。")
 		return
 	var opened: Dictionary = ChapterSession.new().open(
-		_shell.content["entry"]["chapterPath"],
+		_content["entry"]["chapterPath"],
 		next_id,
 		{"progress": world_progress},
 		Callable(),
@@ -409,36 +435,27 @@ func _enter_next_story_battle(node_id: int, travel_path: Array) -> void:
 	)
 	if not opened["ok"]:
 		push_error(str(opened))
-		await _shell.world_map_screen.show_world_notice("关卡数据无法加载，当前进度已保留。")
+		await _cfg.world_map_screen.show_world_notice("关卡数据无法加载，当前进度已保留。")
 		return
 	_world_transitioning = true
-	if not await _shell.world_map_screen.confirm_travel(node_id):
+	if not await _cfg.world_map_screen.confirm_travel(node_id):
 		_world_transitioning = false
 		return
-	await _shell.world_map_screen.travel_along(travel_path, true)
-	_shell.adopt_content(opened["content"], opened["battle"])
-	_shell.busy = true
-	_shell.battle_field_active = true
-	_shell.title_screen.hide()
-	_shell.world_map_screen.leave_world()
-	_shell.map.set_units(_shell.battle.snapshot()["units"])
-	_shell.map.prepare_opening(_shell.content["story"]["initialBattlePresentation"])
-	_shell.map_hud.hide()
-	_shell.menu_button.hide()
-	_shell.input_router.sync_map_occlusion()
-	if not await _shell.battle_director.play_opening():
+	await _cfg.world_map_screen.travel_along(travel_path, true)
+	var entered: bool = await _cfg.enter_battle_opening.call(opened, false, false)
+	if not entered:
 		_world_transitioning = false
 		return
 	world_progress = {}
 	_world_transitioning = false
-	_shell.resume_battle(_shell.battle)
+	_cfg.resume_battle.call(_battle)
 
 
 func _enter_world_encounter(node: int, class_id: int) -> void:
 	var battle_id: String = world_session.encounter_battle_id(class_id)
 	if battle_id.is_empty():
 		push_error("Invalid world encounter class: %d" % class_id)
-		await _shell.world_map_screen.show_world_notice("遭遇战无法加载，当前进度已保留。")
+		await _cfg.world_map_screen.show_world_notice("遭遇战无法加载，当前进度已保留。")
 		return
 	var progress: Dictionary = world_progress.duplicate(true)
 	progress["worldLocation"] = node
@@ -447,7 +464,7 @@ func _enter_world_encounter(node: int, class_id: int) -> void:
 
 func _open_world_battle(battle_id: String, progress: Dictionary, bonus: bool) -> void:
 	var opened: Dictionary = ChapterSession.new().open(
-		_shell.content["entry"]["chapterPath"],
+		_content["entry"]["chapterPath"],
 		battle_id,
 		{"encounter": progress},
 		Callable(),
@@ -455,36 +472,27 @@ func _open_world_battle(battle_id: String, progress: Dictionary, bonus: bool) ->
 	)
 	if not opened["ok"]:
 		push_error(str(opened))
-		await _shell.world_map_screen.show_world_notice("遭遇战无法加载，当前进度已保留。")
+		await _cfg.world_map_screen.show_world_notice("遭遇战无法加载，当前进度已保留。")
 		return
 	if bonus:
-		var updated: Dictionary = _shell.settings.duplicate(true)
+		var updated: Dictionary = _cfg.get_settings.call().duplicate(true)
 		updated["bonus_battle_used"] = true
-		var saved: Dictionary = _shell.settings_store.write(updated)
+		var saved: Dictionary = _cfg.settings_store.write(updated)
 		if not saved["ok"]:
 			push_error(str(saved))
-			await _shell.world_map_screen.show_world_notice("奖励关卡状态无法保存，当前进度已保留。")
+			await _cfg.world_map_screen.show_world_notice("奖励关卡状态无法保存，当前进度已保留。")
 			return
-		_shell.settings = updated
+		_cfg.set_settings.call(updated)
 	_world_encounter.clear()
-	_shell.adopt_content(opened["content"], opened["battle"])
-	_shell.busy = true
-	_shell.battle_field_active = true
-	_shell.title_screen.hide()
-	_shell.world_map_screen.leave_world()
-	_shell.map.set_units(_shell.battle.snapshot()["units"])
-	_shell.map.prepare_opening(_shell.content["story"]["initialBattlePresentation"])
-	_shell.map_hud.hide()
-	_shell.menu_button.hide()
-	_shell.input_router.sync_map_occlusion()
-	if not await _shell.battle_director.play_opening():
+	var entered: bool = await _cfg.enter_battle_opening.call(opened, false, false)
+	if not entered:
 		return
 	world_progress = {}
-	_shell.resume_battle(_shell.battle)
+	_cfg.resume_battle.call(_battle)
 
 
 func _update_world_encounter(now: int) -> void:
-	var route: Array = _shell.content["story"]["world"]["routes"][int(world_progress["route"])]
+	var route: Array = _content["story"]["world"]["routes"][int(world_progress["route"])]
 	var step: int = int(world_progress["worldStep"])
 	var current: int = int(world_progress.get("worldLocation", world_progress["worldNode"]))
 	var advanced: Dictionary = world_session.advance_encounter(
@@ -505,25 +513,15 @@ func _update_world_encounter(now: int) -> void:
 		var anim: Dictionary = (
 			_encounter_animation(int(marker["classId"])) if marker is Dictionary else {}
 		)
-		_shell.world_map_screen.set_world_encounter(marker, anim)
+		_cfg.world_map_screen.set_world_encounter(marker, anim)
 
 
 func _encounter_animation(class_id: int) -> Dictionary:
-	var loaded: Dictionary = ChapterCatalog.load_or_get(_shell.content["entry"]["chapterPath"])
+	var loaded: Dictionary = ChapterCatalog.load_or_get(_content["entry"]["chapterPath"])
 	if not loaded["ok"]:
 		return {}
 	var catalog_obj: RefCounted = loaded["catalog"]
-	var map_pool: Dictionary = catalog_obj.catalog.get("mapAnimationPool", {})
-	for profile: Dictionary in catalog_obj.profiles.values():
-		var unit_def: Dictionary = profile.get("unit", {})
-		if (
-			int(unit_def.get("classId", -1)) == class_id
-			and int(unit_def.get("faction", -1)) == Enums.Faction.ENEMY
-		):
-			var anim_key: String = str(profile.get("mapAnimation", ""))
-			if not anim_key.is_empty():
-				return map_pool.get(anim_key, {})
-	return {}
+	return catalog_obj.enemy_map_animation(class_id)
 
 
 func _commit_world_progress(candidate: Dictionary) -> void:
@@ -556,7 +554,7 @@ func _steps_for_chapter_kind(kind: String, progress: Dictionary) -> Array[Dictio
 	var steps: Array[Dictionary] = []
 	if kind == "chapterParty":
 		var names: Dictionary = {}
-		for actor: Dictionary in progress.get("party", _shell.content["units"]):
+		for actor: Dictionary in progress.get("party", _content["units"]):
 			names[int(actor["id"])] = str(actor["name"])
 		for actor: Dictionary in result["party"]:
 			(

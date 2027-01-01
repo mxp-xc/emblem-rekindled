@@ -1,12 +1,13 @@
 extends RefCounted
 
+const JsonDocument = preload("res://app/catalog/json_document.gd")
 const PATH := "res://content/build_info.json"
 
 
 static func current() -> Dictionary:
 	if not FileAccess.file_exists(PATH):
 		return {"buildId": "development"}
-	var value: Variant = JSON.parse_string(FileAccess.get_file_as_string(PATH))
+	var value: Variant = JsonDocument.read(PATH)
 	if not value is Dictionary or not value.get("buildId") is String:
 		push_error("Invalid build identity")
 		return {}

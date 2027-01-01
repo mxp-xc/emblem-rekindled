@@ -64,7 +64,7 @@ class RecordsTest(unittest.TestCase):
             backup = Path(directory) / "backup.json"
             backup.write_text("{}")
             with (
-                patch("emblem_dev.commands.qa.Playtest") as client,
+                patch("emblem_dev.qa.client.Playtest") as client,
                 self.assertRaises(ValueError),
             ):
                 restore_records_command(backup, serial="device")
@@ -75,7 +75,7 @@ class RecordsTest(unittest.TestCase):
         backup = backup_records(self.store, self.backup)
         self.store.write_record("battle_save.json", b"changed")
         self.store.adb = Mock()
-        with patch("emblem_dev.commands.qa.Playtest", return_value=self.store) as client:
+        with patch("emblem_dev.qa.client.Playtest", return_value=self.store) as client:
             restore_records_command(backup, serial="device")
         client.assert_called_once_with("device")
         self.store.adb.assert_called_once_with(

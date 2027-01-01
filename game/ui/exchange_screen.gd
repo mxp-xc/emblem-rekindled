@@ -48,7 +48,7 @@ func setup(content: Dictionary, shared_assets: RefCounted = null) -> void:
 		var header := Button.new()
 		header.name = "OwnerHeader_%d" % owner
 		header.focus_mode = Control.FOCUS_NONE
-		var empty := StyleBoxEmpty.new()
+		var empty := PixelTheme.empty_box()
 		for st: String in ["normal", "hover", "pressed", "focus", "disabled"]:
 			header.add_theme_stylebox_override(st, empty)
 		header.pressed.connect(_focus_owner.bind(owner))

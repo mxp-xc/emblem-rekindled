@@ -32,7 +32,7 @@ func register_manifest_path(path: String) -> Dictionary:
 # 读取并校验 schemaVersion == 2 的图集清单 JSON。
 static func read_manifest(path: String) -> Dictionary:
 	if not FileAccess.file_exists(path):
-		return {"ok": false, "error": "图集清单不存在: " + path}
+		return {"ok": false, "error": "MISSING_ATLAS_MANIFEST", "path": path}
 	var value: Variant = JsonDocument.read(path)
 	if (
 		not value is Dictionary
@@ -40,5 +40,5 @@ static func read_manifest(path: String) -> Dictionary:
 		or not value.get("textures") is Dictionary
 		or not value.get("atlases") is Dictionary
 	):
-		return {"ok": false, "error": "图集清单无效: " + path}
+		return {"ok": false, "error": "INVALID_ATLAS_MANIFEST", "path": path}
 	return {"ok": true, "textures": value["textures"], "atlases": value["atlases"]}

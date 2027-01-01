@@ -1,12 +1,56 @@
 # 全局输入路由、返回键防抖、滚轮节流与底层 TacticalMap 遮挡暂停协调器。
-# 将原 main.gd 中的指针取消、滚轮步进、焦点栈查找与全屏遮挡管理解耦为独立模块。
+# 通过强类型 Config 绑定界面栈与宿主窄回调，彻底解除对宿主 AppShell 的无类型引用与横向协调器耦合。
 extends RefCounted
+
+const ActionFeedback = preload("res://features/battle/action_feedback.gd")
+const BattleSceneView = preload("res://features/battle/battle_scene_view.gd")
+const MapPresentationDirector = preload("res://features/battle/map_presentation_director.gd")
+const CutscenePlayer = preload("res://features/dialogue/cutscene_player.gd")
+const CommanderScreen = preload("res://features/menus/commander_screen.gd")
+const GameMenu = preload("res://features/menus/game_menu.gd")
+const TacticalMap = preload("res://features/tactical_map/tactical_map.gd")
+const UnitMenu = preload("res://features/tactical_map/unit_menu.gd")
+const ExchangeScreen = preload("res://ui/exchange_screen.gd")
 
 const WHEEL_IDLE_MILLIS: int = 180
 const WHEEL_STEP_MILLIS: int = 140
 const BACK_DEBOUNCE_MILLIS: int = 100
 
-var _shell: Control
+
+# 输入路由器强类型装配配置。
+class Config:
+	var host: Control
+	var map: TacticalMap
+	var menu_layer: GameMenu
+	var opening_commander: CommanderScreen
+	var unit_panel: UnitMenu
+	var battle_view: BattleSceneView
+	var action_feedback: ActionFeedback
+	var map_presenter: MapPresentationDirector
+	var cutscene_player: CutscenePlayer
+	var exchange_screen: ExchangeScreen
+	var top_modals: Array[Control] = []
+	var mid_modals: Array[Control] = []
+	var occlusion_layers: Array[Control] = []
+	# () -> bool：宿主是否处于忙碌锁态
+	var is_busy: Callable
+	# () -> bool：当前是否处于可交互战场态
+	var is_battlefield_active: Callable
+	# () -> bool：当前是否有已选中单位
+	var has_selected_unit: Callable
+	# () -> void：关闭系统菜单
+	var on_close_menu: Callable
+	# () -> void：打开系统菜单
+	var on_open_menu: Callable
+	# () -> void：从单位行动菜单退回选人态
+	var on_unit_menu_back: Callable
+	# () -> void：取消当前单位选中态
+	var on_cancel_selection: Callable
+	# () -> void：打开选中单位详情快捷键
+	var on_unit_info_shortcut: Callable
+
+
+var _cfg: Config
 var _pressed_pointers: Dictionary = {}
 var _canceled_pointers: Dictionary = {}
 var _wheel_owner: Control = null
@@ -17,9 +61,9 @@ var _wheel_distance: float = 0.0
 var _last_system_back_millis: int = -1000
 
 
-# 绑定宿主 AppShell 节点以读取当前活动层栈并分发返回与快捷键事件。
-func _init(shell: Control) -> void:
-	_shell = shell
+# 绑定强类型输入路由装配配置。
+func _init(cfg: Config) -> void:
+	_cfg = cfg
 
 
 # 重置滚轮归属与缓存状态（换关或重载界面后调用）。
@@ -43,58 +87,45 @@ func cancel_pressed_pointers() -> void:
 
 # 按自顶向下的模态栈顺序解析当前应接管键盘/滚轮/返回键的界面节点。
 func active_target() -> Control:
-	for screen: Control in [
-		_shell.world_inventory_screen,
-		_shell.save_slots,
-		_shell.menu_layer,
-		_shell.opening_commander,
-		_shell.cutscene_player,
-		_shell.world_map_screen,
-		_shell.title_screen,
-	]:
+	for screen: Control in _cfg.top_modals:
 		if screen != null and screen.is_visible_in_tree():
 			return screen
-	if _shell.action_feedback != null and _shell.action_feedback.playing:
-		return _shell.action_feedback
-	if _shell.map_presenter != null and _shell.map_presenter.is_blocking_input():
-		return _shell.map_presenter
-	for screen: Control in [
-		_shell.battle_view,
-		_shell.target_selection,
-		_shell.exchange_screen,
-		_shell.item_actions,
-		_shell.unit_information,
-		_shell.unit_panel,
-	]:
+	if _cfg.action_feedback != null and _cfg.action_feedback.playing:
+		return _cfg.action_feedback
+	if _cfg.map_presenter != null and _cfg.map_presenter.is_blocking_input():
+		return _cfg.map_presenter
+	for screen: Control in _cfg.mid_modals:
 		if screen != null and screen.is_visible_in_tree():
 			return screen
 	return null
 
 
 # 根据当前是否存在全屏不透明覆盖层，自动隐藏底层 TacticalMap 并暂停其空转 _process。
-# 变更动机：避免标题、世界大地图、存档、整备、属性详情与独立战斗演出覆盖时仍持续绘制底层棋盘。
 func sync_map_occlusion() -> void:
-	if _shell.map == null:
+	if _cfg.map == null:
 		return
-	var occluded: bool = (
-		(_shell.title_screen != null and _shell.title_screen.visible)
-		or (_shell.world_map_screen != null and _shell.world_map_screen.visible)
-		or (_shell.world_inventory_screen != null and _shell.world_inventory_screen.visible)
-		or (_shell.save_slots != null and _shell.save_slots.visible)
-		or (_shell.battle_view != null and _shell.battle_view.visible)
-		or (_shell.opening_commander != null and _shell.opening_commander.visible)
-		or (_shell.unit_information != null and _shell.unit_information.visible)
-		or (
-			_shell.exchange_screen != null
-			and _shell.exchange_screen.visible
-			and _shell.exchange_screen.page == "inventories"
-		)
-		or (_shell.cutscene_player != null and _shell.cutscene_player.is_fullscreen_opaque())
-	)
-	var should_show: bool = _shell.battle_field_active and not occluded
-	if _shell.map.visible != should_show:
-		_shell.map.visible = should_show
-	_shell.map.set_process(should_show)
+	var occluded: bool = false
+	for screen: Control in _cfg.occlusion_layers:
+		if screen != null and screen.visible:
+			occluded = true
+			break
+	if (
+		not occluded
+		and _cfg.exchange_screen != null
+		and _cfg.exchange_screen.visible
+		and _cfg.exchange_screen.page == "inventories"
+	):
+		occluded = true
+	if (
+		not occluded
+		and _cfg.cutscene_player != null
+		and _cfg.cutscene_player.is_fullscreen_opaque()
+	):
+		occluded = true
+	var should_show: bool = bool(_cfg.is_battlefield_active.call()) and not occluded
+	if _cfg.map.visible != should_show:
+		_cfg.map.visible = should_show
+	_cfg.map.set_process(should_show)
 
 
 # 统一入口：处理触控指针跟踪、滚轮步进、返回键及当前焦点层的快捷键。
@@ -108,14 +139,14 @@ func handle_input(event: InputEvent) -> void:
 	):
 		var dir: int = -1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1
 		if _wheel_selection(dir, event.factor, event.position):
-			_shell.get_viewport().set_input_as_handled()
+			_cfg.host.get_viewport().set_input_as_handled()
 		return
 	if event.is_action_pressed("ui_cancel") and not event.is_echo():
 		if OS.get_name() == "Android":
 			handle_system_back()
 		else:
 			handle_back()
-		_shell.get_viewport().set_input_as_handled()
+		_cfg.host.get_viewport().set_input_as_handled()
 		return
 	if event is InputEventKey:
 		_handle_key(event)
@@ -135,26 +166,26 @@ func handle_system_back() -> void:
 func handle_back() -> void:
 	_wheel_owner = null
 	var owner: Control = active_target()
-	if owner == _shell.menu_layer:
-		if not _shell.menu_layer.go_back():
-			_shell.set_menu_visible(false)
+	if owner == _cfg.menu_layer:
+		if not _cfg.menu_layer.go_back():
+			_cfg.on_close_menu.call()
 		return
-	if owner == _shell.opening_commander:
-		_shell.opening_commander.commit()
+	if owner == _cfg.opening_commander:
+		_cfg.opening_commander.commit()
 		return
-	if owner == _shell.unit_panel:
-		_shell.tactical.back_from_unit_menu()
+	if owner == _cfg.unit_panel:
+		_cfg.on_unit_menu_back.call()
 		return
 	if owner != null:
-		if owner != _shell.battle_view and owner.has_method("go_back"):
+		if owner != _cfg.battle_view and owner.has_method("go_back"):
 			owner.go_back()
 		return
-	if _shell.busy:
+	if bool(_cfg.is_busy.call()):
 		return
-	if _shell.tactical.selected_unit >= 0:
-		_shell.tactical.cancel_selection()
+	if bool(_cfg.has_selected_unit.call()):
+		_cfg.on_cancel_selection.call()
 	else:
-		_shell.set_menu_visible(true)
+		_cfg.on_open_menu.call()
 
 
 func _track_pointer(event: InputEvent) -> bool:
@@ -171,7 +202,7 @@ func _track_pointer(event: InputEvent) -> bool:
 		_pressed_pointers.erase(pointer)
 	elif _canceled_pointers.has(pointer):
 		_canceled_pointers.erase(pointer)
-		_shell.get_viewport().set_input_as_handled()
+		_cfg.host.get_viewport().set_input_as_handled()
 		return true
 	else:
 		_pressed_pointers.erase(pointer)
@@ -182,14 +213,15 @@ func _handle_key(event: InputEventKey) -> void:
 	if event.pressed:
 		_wheel_owner = null
 	var owner: Control = active_target()
-	if owner != null and owner != _shell.battle_view and owner.has_method("handle_key"):
+	if owner != null and owner != _cfg.battle_view and owner.has_method("handle_key"):
 		if owner.handle_key(event):
-			_shell.get_viewport().set_input_as_handled()
+			_cfg.host.get_viewport().set_input_as_handled()
 			return
+	var busy: bool = bool(_cfg.is_busy.call())
 	if (
-		(owner == null or owner == _shell.unit_panel)
-		and not _shell.busy
-		and _shell.tactical.selected_unit >= 0
+		(owner == null or owner == _cfg.unit_panel)
+		and not busy
+		and bool(_cfg.has_selected_unit.call())
 		and event.pressed
 		and not event.echo
 		and (
@@ -198,26 +230,26 @@ func _handle_key(event: InputEventKey) -> void:
 			or (event.keycode == KEY_3 and event.shift_pressed)
 		)
 	):
-		_shell.tactical.show_information()
-		_shell.get_viewport().set_input_as_handled()
+		_cfg.on_unit_info_shortcut.call()
+		_cfg.host.get_viewport().set_input_as_handled()
 		return
-	var focused: Control = _shell.get_viewport().gui_get_focus_owner()
+	var focused: Control = _cfg.host.get_viewport().gui_get_focus_owner()
 	if (
-		(owner == null and _shell.busy)
-		or owner == _shell.battle_view
+		(owner == null and busy)
+		or owner == _cfg.battle_view
 		or (
 			owner != null
 			and (focused == null or (focused != owner and not owner.is_ancestor_of(focused)))
 		)
 	):
-		_shell.get_viewport().set_input_as_handled()
+		_cfg.host.get_viewport().set_input_as_handled()
 
 
 func _wheel_selection(direction: int, factor: float, point: Vector2) -> bool:
 	var owner: Control = active_target()
 	if owner == null:
 		_wheel_owner = null
-		return _shell.busy
+		return bool(_cfg.is_busy.call())
 	var now: int = Time.get_ticks_msec()
 	var beginning: bool = (
 		owner != _wheel_owner
@@ -235,11 +267,8 @@ func _wheel_selection(direction: int, factor: float, point: Vector2) -> bool:
 			return true
 		_wheel_distance = 0.0
 	_wheel_last_step_millis = now
-	if (
-		owner == _shell.action_feedback
-		and _shell.action_feedback.current_step.get("kind") == "summary"
-	):
-		_shell.action_feedback.summary.handle_wheel(direction, point)
-	elif owner != _shell.battle_view and owner.has_method("handle_wheel"):
+	if owner == _cfg.action_feedback and _cfg.action_feedback.current_step.get("kind") == "summary":
+		_cfg.action_feedback.summary.handle_wheel(direction, point)
+	elif owner != _cfg.battle_view and owner.has_method("handle_wheel"):
 		owner.handle_wheel(direction)
 	return true

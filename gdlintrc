@@ -2,3 +2,4 @@
 disable:
   - max-returns
 max-line-length: 100
+max-file-lines: 800

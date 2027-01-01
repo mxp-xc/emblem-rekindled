@@ -5,6 +5,7 @@ extends Button
 
 const FONT = preload("res://ui/fonts/NotoSansCJKsc-Regular.woff2")
 const NavigableView = preload("res://ui/navigable_view.gd")
+const PixelTheme = preload("res://ui/pixel_theme.gd")
 const PixelTokens = preload("res://ui/pixel_tokens.gd")
 const PRESS_SINK_PX: float = 2.0
 const FINGER_HALF_PERIOD_SEC: float = 0.39
@@ -28,7 +29,7 @@ func _init() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	focus_mode = Control.FOCUS_ALL
 	clip_text = true
-	var empty := StyleBoxEmpty.new()
+	var empty := PixelTheme.empty_box()
 	for state_name: String in ["normal", "hover", "pressed", "disabled", "focus"]:
 		add_theme_stylebox_override(state_name, empty)
 	for color_key: String in [

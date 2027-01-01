@@ -63,7 +63,7 @@ func setup(content: Dictionary, binder: RefCounted, shared_assets: RefCounted = 
 # 按战斗结算结果启动独立舞台演出，直至全部打击与拖尾结束发出 completed 信号。
 func play(result: Dictionary) -> Dictionary:
 	if playing:
-		return {"ok": false, "error": "战斗演出仍在播放"}
+		return {"ok": false, "error": "BATTLE_SCENE_ALREADY_PLAYING"}
 	var prepared: Dictionary = _binder.prepare(result)
 	if not prepared["ok"]:
 		return prepared

@@ -1,9 +1,11 @@
-# 应用顶层装配壳（AppShell，替代原 2193 行巨石 main.gd）。
-# 负责持久界面树装配、换关原地数据重绑（不销毁重建 17 棵子树）、共享 UiAssets 与整数倍率主题管理、
-# 安全区传播、音频循环管理以及向 PlaytestProbe 暴露只读 diagnostic_snapshot() 公开接缝。
+# 应用顶层装配壳（AppShell，星型协调器拓扑）。
+# 负责持久界面树装配、强类型协调器注入、换关原地重绑（不销毁重建 17 棵子树）、
+# 高层开战与胜负切换编排、共享 UiAssets/主题与安全区管理，以及 DiagnosticSnapshot 只读接缝。
 extends Control
 
 const BuildIdentity = preload("res://app/build_identity.gd")
+const DiagnosticSnapshot = preload("res://app/diagnostic_snapshot.gd")
+const ShellWiring = preload("res://app/shell_wiring.gd")
 const ChapterRegistry = preload("res://app/catalog/chapter_registry.gd")
 const ChapterSession = preload("res://app/catalog/chapter_session.gd")
 const BattleStageBinder = preload("res://app/catalog/battle_stage_binder.gd")
@@ -41,43 +43,43 @@ const WorldInventoryScreen = preload("res://features/world/inventory_screen.gd")
 const WorldMapScreen = preload("res://features/world/world_map_screen.gd")
 
 var content: Dictionary = {}
-var battle: RefCounted
-var battle_stage_binder: RefCounted
-var save_store: RefCounted = SaveStore.new()
-var settings_store: RefCounted = SettingsStore.new()
-var ui_assets: RefCounted = UiAssets.new()
+var battle: BattleSession
+var battle_stage_binder: BattleStageBinder
+var save_store: SaveStore = SaveStore.new()
+var settings_store: SettingsStore = SettingsStore.new()
+var ui_assets: UiAssets = UiAssets.new()
 var settings: Dictionary = {"volume": 0.45, "music_enabled": false}
 var busy: bool = false
 var battle_field_active: bool = false
 var music_started: bool = false
 
-# 协调器实例
-var input_router: RefCounted
-var tactical: RefCounted
-var battle_director: RefCounted
-var world: RefCounted
+# 协调器实例（星型拓扑，仅由 AppShell 持有并编排）
+var input_router: UiInputRouter
+var tactical: TacticalController
+var battle_director: BattleDirector
+var world: WorldController
 
 # 持久化表现层节点（换关仅原地重绑数据，不销毁重建）
-var map: Control
-var map_hud: Control
+var map: TacticalMap
+var map_hud: MapHud
 var menu_button: Button
-var unit_panel: PanelContainer
-var unit_information: Control
-var item_actions: Control
-var exchange_screen: Control
-var target_selection: Control
-var battle_view: Control
-var action_feedback: Control
-var map_presenter: Control
-var phase_banner: Control
-var floating_number: Control
-var title_screen: Control
-var world_map_screen: Control
-var cutscene_player: Control
-var opening_commander: Control
-var save_slots: Control
-var world_inventory_screen: Control
-var menu_layer: ColorRect
+var unit_panel: UnitMenu
+var unit_information: UnitInformation
+var item_actions: ItemActions
+var exchange_screen: ExchangeScreen
+var target_selection: TargetSelection
+var battle_view: BattleSceneView
+var action_feedback: ActionFeedback
+var map_presenter: MapPresentationDirector
+var phase_banner: PhaseBanner
+var floating_number: FloatingNumber
+var title_screen: TitleScreen
+var world_map_screen: WorldMapScreen
+var cutscene_player: CutscenePlayer
+var opening_commander: CommanderScreen
+var save_slots: SaveSlotScreen
+var world_inventory_screen: WorldInventoryScreen
+var menu_layer: GameMenu
 var player := AudioStreamPlayer.new()
 
 var _safe_area: Rect2 = Rect2()
@@ -85,7 +87,7 @@ var _overlay_area: Rect2 = Rect2()
 var _full_screen_menu: bool = false
 var _application_paused: bool = false
 var _px_scale: int = 3
-var _theme_builder: RefCounted = PixelTheme.new()
+var _theme_builder: PixelTheme = PixelTheme.new()
 
 
 func _ready() -> void:
@@ -106,11 +108,6 @@ func _ready() -> void:
 	battle = loaded["battle"]
 	ui_assets.bind_content(content)
 	battle_stage_binder = BattleStageBinder.new(content, battle.battle_map)
-	input_router = UiInputRouter.new(self)
-	tactical = TacticalController.new(self)
-	battle_director = BattleDirector.new(self)
-	world = WorldController.new(self)
-	world.rebind_rules(content["rules"])
 	var restored: Dictionary = settings_store.read()
 	if restored["ok"]:
 		settings = restored["settings"]
@@ -148,21 +145,85 @@ func _notification(what: int) -> void:
 			player.stream_paused = false
 
 
-# 切关或读档时原地重绑持久 UI 树与核心会话（彻底取代旧版暴力销毁重建 17 棵子树）。
-func adopt_content(next_content: Dictionary, next_battle: RefCounted = null) -> void:
+# 切关或读档时原地重绑持久 UI 树与核心会话（同步重绑全部协调器引用，零陈旧状态）。
+func adopt_content(next_content: Dictionary, next_battle: BattleSession = null) -> void:
 	tactical.reset_selection()
 	input_router.reset()
 	content = next_content
 	battle = next_battle if next_battle != null else BattleSession.new(content, Callable(), false)
 	ui_assets.bind_content(content)
 	battle_stage_binder.rebind(content, battle.battle_map)
-	world.rebind_rules(content["rules"])
+	_rebind_coordinators()
 	_refresh_theme()
 	apply_assistance()
 	_rebind_interface()
 	sync_map_state()
 	layout_all()
 	_update_music_button()
+
+
+# 统一锁定或解锁战场交互（收口 busy、菜单按钮、地图选择与选中状态清理）。
+func set_battlefield_locked(locked: bool, reset_selection: bool = false) -> void:
+	busy = locked
+	menu_button.disabled = locked
+	map.selection_enabled = not locked
+	if locked:
+		tactical.choosing_destination = false
+		if reset_selection:
+			map.cancel_gesture()
+			tactical.reset_selection()
+
+
+# 统一编排新开局、推进下一关与世界遭遇战的开场切换、镜头准备与开场剧情。
+func enter_battle_opening(
+	opened: Dictionary, initial_zoom: bool = false, play_new_game_intro: bool = false
+) -> bool:
+	adopt_content(opened["content"], opened["battle"])
+	busy = true
+	battle_field_active = true
+	title_screen.hide()
+	world_map_screen.leave_world()
+	map_hud.hide()
+	menu_button.hide()
+	map.selected = Vector2i(-1, -1)
+	map.set_movement_field({})
+	map.set_units(battle.snapshot()["units"])
+	map.clear_presentation()
+	map.prepare_opening(content["story"]["initialBattlePresentation"])
+	input_router.sync_map_occlusion()
+	if initial_zoom:
+		var fill_height: float = (
+			map.view.viewport_size.y / (float(ViewportCamera.TILE_PIXELS) * map.view.grid_size.y)
+		)
+		map.set_zoom(maxf(3.0, fill_height))
+	if play_new_game_intro:
+		await cutscene_player.play(content["story"]["sequences"]["newGame"])
+	return await battle_director.play_opening()
+
+
+# 战局胜利结算后的唯一收口：累计游玩时长与部署上下文、播放章末评定并切换至世界大地图。
+func handle_battle_outcome(completed: Dictionary, encounter: bool) -> void:
+	var progress: Dictionary = completed["progress"].duplicate(true)
+	var minutes: int = world.play_minutes()
+	if minutes >= 0:
+		progress["elapsedMinutes"] = minutes
+	if not completed.get("alreadyComplete", false):
+		world.accumulate_deployment_context(progress["party"])
+	if progress.get("chapterCompleted", false) and not encounter:
+		battle_field_active = false
+		input_router.sync_map_occlusion()
+		await world.present_chapter_result(progress, true)
+	if encounter:
+		var previous: Dictionary = ChapterSession.new().completed_content(
+			content["entry"]["chapterPath"], progress
+		)
+		if not previous["ok"]:
+			push_error(str(previous))
+			await cutscene_player.show_notice("遭遇战结算无法加载世界，原存档已保留。", "回到标题")
+			show_title()
+			return
+		adopt_content(previous["content"])
+	await world.show_completed_progress(progress, not encounter)
 
 
 # 将最新地图瓦片状态（如开箱变化）同步到 TacticalMap 与 MapHud。
@@ -238,25 +299,10 @@ func start_new_game() -> void:
 		push_error(str(first["error"]))
 		title_screen.show_message("首关资源无法读取，当前记录已保留。")
 		return
-	adopt_content(first["content"], first["battle"])
 	unlock_music()
 	world.clear_world_state()
 	world.set_played_seconds(0.0)
-	title_screen.hide()
-	battle_field_active = true
-	map.selected = Vector2i(-1, -1)
-	map.set_movement_field({})
-	map.set_units(battle.snapshot()["units"])
-	map.clear_presentation()
-	map.prepare_opening(content["story"]["initialBattlePresentation"])
-	input_router.sync_map_occlusion()
-	var fill_height: float = (
-		map.view.viewport_size.y / (float(ViewportCamera.TILE_PIXELS) * map.view.grid_size.y)
-	)
-	map.set_zoom(maxf(3.0, fill_height))
-	busy = true
-	await cutscene_player.play(content["story"]["sequences"]["newGame"])
-	if not await battle_director.play_opening():
+	if not await enter_battle_opening(first, true, true):
 		return
 	resume_battle(battle)
 
@@ -267,16 +313,15 @@ func load_game() -> void:
 
 
 # 切入可操作的玩家战局态，聚焦主角并恢复战场 HUD 与菜单按钮。
-func resume_battle(restored_battle: RefCounted) -> void:
+func resume_battle(restored_battle: BattleSession) -> void:
 	battle = restored_battle
 	battle_stage_binder.rebind(content, battle.battle_map)
+	_rebind_coordinators()
 	sync_map_state()
 	apply_assistance()
 	tactical.reset_selection()
-	busy = false
+	set_battlefield_locked(false, false)
 	battle_field_active = true
-	menu_button.disabled = false
-	map.selection_enabled = true
 	title_screen.hide()
 	world_map_screen.leave_world()
 	cutscene_player.hide()
@@ -424,91 +469,9 @@ func get_tick_seconds() -> float:
 	return float(content["timing"]["tickMillis"]) / 1000.0
 
 
-# 公开只读诊断快照接缝（供 PlaytestProbe 零私有字段穿透采样）。
+# 公开只读诊断快照接缝（委托 DiagnosticSnapshot.capture，零私有字段穿透）。
 func diagnostic_snapshot() -> Dictionary:
-	var controls: Array = []
-	var title_entries: Array[String] = []
-	for control: Node in title_screen.options.get_children():
-		if control is Button and not control.text.is_empty():
-			title_entries.append(control.text)
-	for control: Node in find_children("*", "Control", true, false):
-		if not control.is_visible_in_tree() or not (control is Button or control is HSlider):
-			continue
-		var rect: Rect2 = control.get_global_rect()
-		var row: Dictionary = {
-			"name": "Menu" if control == menu_button else str(control.name),
-			"path": str(get_path_to(control)),
-			"rect": [rect.position.x, rect.position.y, rect.size.x, rect.size.y],
-		}
-		if control is Button:
-			row["text"] = control.text
-			row["enabled"] = not control.disabled
-		else:
-			row["value"] = control.value
-		controls.append(row)
-	var viewport: Vector2 = get_viewport_rect().size
-	var window: Vector2i = DisplayServer.window_get_size()
-	var view: RefCounted = map.view
-	var world_nodes: Array = (
-		world_map_screen.diagnostic_world_nodes() if world_map_screen.world_active else []
-	)
-	var sel: int = tactical.selected_unit
-	return {
-		"ok": true,
-		"speed": Engine.time_scale,
-		"build": BuildIdentity.current(),
-		"busy": busy,
-		"ready": not busy and battle_field_active and battle.can_save(),
-		"snapshot":
-		{
-			"version": 1,
-			"chapterId": content["entry"]["id"],
-			"battleId": content["entry"]["battleId"],
-			"state": battle.snapshot(),
-		},
-		"world": world.world_progress.duplicate(true),
-		"worldEncounter": world.active_encounter_marker(),
-		"worldNodes": world_nodes,
-		"itemOptions": battle.support.item_options(sel) if sel >= 0 else {},
-		"ui":
-		{
-			"title": title_screen.visible,
-			"prologue": title_screen.prologue.visible,
-			"titleOptions": title_screen.options.visible,
-			"titleEntries": title_entries,
-			"story": cutscene_player.visible or world_map_screen.visible,
-			"dialogue": cutscene_player.dialogue.visible,
-			"commander":
-			(
-				opening_commander.is_visible_in_tree()
-				or (menu_layer.visible and menu_layer.page == "commander")
-			),
-			"feedback":
-			action_feedback.current_step.get("kind", "") if action_feedback.visible else "",
-			"worldReady":
-			(
-				world_map_screen.visible
-				and world_map_screen.world_active
-				and world_map_screen.world_ready
-			),
-			"menu": menu_layer.visible,
-			"menuPage": menu_layer.page,
-			"unitMenu": unit_panel.visible,
-			"selectedUnit": sel,
-			"choices": cutscene_player.choices.visible or world_map_screen.is_menu_open(),
-			"battle": battle_view.playing,
-		},
-		"map":
-		{
-			"zoom": view.zoom,
-			"center": [view.center.x, view.center.y],
-			"origin": [view.viewport_origin.x, view.viewport_origin.y],
-			"size": [view.viewport_size.x, view.viewport_size.y],
-		},
-		"viewport": [viewport.x, viewport.y],
-		"window": [window.x, window.y],
-		"controls": controls,
-	}
+	return DiagnosticSnapshot.capture(self)
 
 
 func _apply_fallback_theme() -> void:
@@ -528,27 +491,21 @@ func _build_interface() -> void:
 	apply_assistance()
 	_build_battlefield_nodes()
 	_build_overlay_nodes()
+	ShellWiring.build_coordinators(self)
+	ShellWiring.connect_signals(self, _on_menu_intent)
+	_rebind_coordinators()
 	_rebind_interface()
-	_connect_occlusion_hooks()
 
 
 func _build_battlefield_nodes() -> void:
 	map = TacticalMap.new()
 	map.name = "TacticalMap"
 	map.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	map.cell_selected.connect(tactical.on_cell_selected)
-	map.empty_clicked.connect(func() -> void: unit_panel.hide())
-	map.cell_double_clicked.connect(tactical.on_cell_double_clicked)
-	map.cell_hovered.connect(tactical.on_hover_cell)
-	map.interacted.connect(unlock_music)
-	map.view_changed.connect(layout_overlays)
 	add_child(map)
 	map_hud = MapHud.new()
 	map_hud.name = "MapHud"
-	map_hud.visibility_changed.connect(layout_all)
 	add_child(map_hud)
 	menu_button = Button.new()
-	menu_button.pressed.connect(func() -> void: set_menu_visible(true))
 	menu_button.tooltip_text = "菜单与设置"
 	menu_button.focus_mode = Control.FOCUS_NONE
 	menu_button.icon = load("res://ui/icons/settings.svg")
@@ -556,23 +513,17 @@ func _build_battlefield_nodes() -> void:
 	add_child(menu_button)
 	unit_panel = UnitMenu.new()
 	unit_panel.name = "UnitStatus"
-	unit_panel.minimum_size_changed.connect(layout_all)
-	unit_panel.intent.connect(tactical.on_unit_intent)
 	add_child(unit_panel)
 	unit_information = UnitInformation.new()
-	unit_information.closed.connect(input_router.sync_map_occlusion)
 	add_child(unit_information)
 	item_actions = ItemActions.new()
 	item_actions.name = "ItemActions"
-	item_actions.intent.connect(tactical.on_item_intent)
 	add_child(item_actions)
 	exchange_screen = ExchangeScreen.new()
 	exchange_screen.name = "ExchangeScreen"
-	exchange_screen.intent.connect(tactical.on_exchange_intent)
 	add_child(exchange_screen)
 	target_selection = TargetSelection.new()
 	target_selection.name = "TargetSelection"
-	target_selection.intent.connect(tactical.on_targeting_intent)
 	add_child(target_selection)
 	battle_view = BattleSceneView.new()
 	battle_view.name = "BattleView"
@@ -594,57 +545,35 @@ func _build_battlefield_nodes() -> void:
 func _build_overlay_nodes() -> void:
 	title_screen = TitleScreen.new()
 	title_screen.name = "TitleScreen"
-	title_screen.new_game.connect(start_new_game)
-	title_screen.continue_game.connect(load_game)
-	title_screen.load_game.connect(func() -> void: world.open_save_slots("load"))
-	title_screen.settings_requested.connect(func() -> void: set_menu_visible(true))
-	title_screen.help_requested.connect(
-		func() -> void:
-			set_menu_visible(true)
-			menu_layer.show_page("help")
-	)
-	title_screen.interacted.connect(unlock_music)
 	add_child(title_screen)
 	world_map_screen = WorldMapScreen.new()
 	world_map_screen.name = "WorldMapScreen"
-	world_map_screen.music_requested.connect(change_music)
-	world_map_screen.world_action_requested.connect(world.on_world_action)
-	world_map_screen.world_node_requested.connect(world.on_world_node)
 	add_child(world_map_screen)
 	cutscene_player = CutscenePlayer.new()
 	cutscene_player.name = "CutscenePlayer"
-	cutscene_player.music_requested.connect(change_music)
-	cutscene_player.opaque_state_changed.connect(input_router.sync_map_occlusion)
-	cutscene_player.visibility_changed.connect(
-		func() -> void:
-			if cutscene_player.visible:
-				menu_button.hide()
-			elif not busy and battle_field_active:
-				menu_button.show()
-			input_router.sync_map_occlusion()
-	)
 	add_child(cutscene_player)
 	opening_commander = CommanderScreen.new()
 	opening_commander.name = "OpeningCommander"
 	add_child(opening_commander)
 	menu_layer = GameMenu.new()
-	menu_layer.intent.connect(_on_menu_intent)
 	add_child(menu_layer)
 	save_slots = SaveSlotScreen.new()
 	save_slots.name = "SaveSlots"
-	save_slots.accepted.connect(world.accept_save_slot)
-	save_slots.back_requested.connect(input_router.sync_map_occlusion)
 	add_child(save_slots)
 	world_inventory_screen = WorldInventoryScreen.new()
 	world_inventory_screen.name = "WorldInventory"
 	world_inventory_screen.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
-	world_inventory_screen.command_requested.connect(world.on_world_inventory_command)
-	world_inventory_screen.closed.connect(input_router.sync_map_occlusion)
 	add_child(world_inventory_screen)
 	for screen: Control in [
 		unit_information, item_actions, exchange_screen, target_selection, battle_view
 	]:
 		screen.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+
+
+func _rebind_coordinators() -> void:
+	tactical.rebind(content, battle)
+	battle_director.rebind(content, battle)
+	world.rebind(content, battle)
 
 
 func _rebind_interface() -> void:
@@ -676,18 +605,6 @@ func _rebind_interface() -> void:
 		battle_view,
 	]:
 		screen.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
-
-
-func _connect_occlusion_hooks() -> void:
-	for screen: Control in [
-		title_screen,
-		world_map_screen,
-		world_inventory_screen,
-		save_slots,
-		battle_view,
-		opening_commander,
-	]:
-		screen.visibility_changed.connect(input_router.sync_map_occlusion)
 
 
 func _run_opening_commander_modal(configuration: Dictionary) -> Dictionary:

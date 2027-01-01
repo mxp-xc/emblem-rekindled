@@ -1,9 +1,11 @@
 """Shared real-input chapter QA; cases and fixtures are supplied by the caller."""
 
+import importlib.util
 import json
 import logging
 import shutil
 import subprocess
+import sys
 import time
 import uuid
 import zipfile
@@ -354,3 +356,34 @@ def run_cases(flow, cases, handlers, apk, *, stop_emulator=False):
         finally:
             if stop_emulator:
                 client.adb("emu", "kill")
+
+
+def run_case_module(
+    *,
+    apk: Path,
+    build: str,
+    fixtures: Path,
+    cases: Path,
+    case: list[str],
+    output: Path,
+    serial: str,
+    adb: str = "adb",
+    stop_emulator: bool = False,
+) -> None:
+    """Load an explicit trusted QA case module and execute the selected cases."""
+    from .client import Playtest
+
+    spec = importlib.util.spec_from_file_location("chapter_qa_cases", cases)
+    if spec is None or spec.loader is None:
+        raise ValueError("Could not load case module")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    flow = getattr(module, "Flow", Flow)(
+        Playtest(serial, adb),
+        output,
+        json.loads((fixtures / "fixtures.json").read_text()),
+        json.loads((fixtures / "manifest.json").read_text()),
+        build,
+    )
+    run_cases(flow, case, module.CASES, apk, stop_emulator=stop_emulator)

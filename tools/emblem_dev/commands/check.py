@@ -12,9 +12,11 @@ app = typer.Typer(help="Lint、工具测试及隔离的 Godot 检查。")
 
 @app.command("arch")
 def check_arch(
-    rule: Annotated[list[str] | None, typer.Option(help="可重复指定护栏规则，如 ARCH-01")] = None,
+    rule: Annotated[
+        list[str] | None, typer.Option(help="可重复指定护栏规则，如 ARCH-01..ARCH-07")
+    ] = None,
 ) -> None:
-    """检查架构分层边界、测试黑盒接缝与资源 UID 完整性。"""
+    """检查架构分层边界、UI 设计系统边界、错误码契约、测试黑盒接缝与资源 UID 完整性。"""
     raise typer.Exit(architecture.check(rules=set(rule) if rule else None))
 
 

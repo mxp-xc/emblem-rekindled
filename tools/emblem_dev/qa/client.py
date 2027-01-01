@@ -9,6 +9,7 @@ from emblem_dev.qa.records import record_name
 
 PACKAGE = "io.github.mxpxc.emblemrekindled"
 SPEEDS = (1, 2, 4, 8, 16, 32)
+SPEED_HELP = "合法速率：(" + ",".join(map(str, SPEEDS)) + ")"
 
 
 def validate_speed(value: int) -> int:

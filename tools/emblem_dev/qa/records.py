@@ -101,3 +101,13 @@ def restore_records(store: RecordStore, path: Path) -> None:
     ):
         raise RuntimeError(f"Restored records differ; recover from {path}")
     (path.parent / "restored.json").write_text(json.dumps({"allOriginalJsonBytesRestored": True}))
+
+
+def force_stop_and_restore(backup: Path, serial: str | None = None) -> None:
+    """Validate a backup, force-stop the Android app, and restore every original record."""
+    from .client import PACKAGE, Playtest
+
+    load_backup(backup)
+    client = Playtest(serial)
+    client.adb("shell", "am", "force-stop", PACKAGE)
+    restore_records(client, backup)

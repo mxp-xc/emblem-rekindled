@@ -122,7 +122,7 @@ func preload_map_effect(preview: Dictionary) -> Dictionary:
 	var reference: Variant = preview.get("mapEffect")
 	var effects: Dictionary = _content.get("mapEffects", {})
 	if not reference is String or not effects.get(reference) is Dictionary:
-		return {"ok": false, "error": "缺少地图魔法表现"}
+		return {"ok": false, "error": "MISSING_MAP_EFFECT"}
 	var effect: Dictionary = effects[reference]
 	if effect["kind"] == "sprite":
 		for frame_def: Dictionary in effect["sprite"]["frames"]:
@@ -130,7 +130,7 @@ func preload_map_effect(preview: Dictionary) -> Dictionary:
 			if not _textures.has(path):
 				var tex: Variant = load(path)
 				if not tex is Texture2D:
-					return {"ok": false, "error": "地图魔法图片无法读取: " + path}
+					return {"ok": false, "error": "UNREADABLE_MAP_EFFECT_TEXTURE", "path": path}
 				_textures[path] = tex
 	return {"ok": true}
 
@@ -184,7 +184,7 @@ func play_map_attack(result: Dictionary, final_actors: Array) -> Dictionary:
 	)
 	_map_attack_model = _MapAttackTimeline.new(result, _map_attack_effect)
 	if _map_attack_model.finished:
-		return {"ok": false, "error": "地图魔法没有结果"}
+		return {"ok": false, "error": "EMPTY_MAP_ATTACK_HITS"}
 	_map_attack_elapsed = 0.0
 	_map_attack_playing = true
 	mouse_filter = Control.MOUSE_FILTER_STOP
@@ -196,10 +196,10 @@ func play_map_attack(result: Dictionary, final_actors: Array) -> Dictionary:
 
 func _play_retirement_or_revival(unit: Dictionary, revival: Dictionary) -> Dictionary:
 	if _retire_playing:
-		return {"ok": false, "error": "地图退场尚未通过等待阶段"}
+		return {"ok": false, "error": "RETIREMENT_ALREADY_PLAYING"}
 	var effects: Variant = _content.get("battleArt", {}).get("effects")
 	if not effects is Dictionary or not effects.has("bomb") or not effects.has("smoke"):
-		return {"ok": false, "error": "缺少地图退场爆点或烟雾定义"}
+		return {"ok": false, "error": "MISSING_RETIREMENT_EFFECTS"}
 	for kind: String in ["bomb", "smoke"]:
 		for frame_def: Dictionary in effects[kind]["frames"]:
 			var path: String = str(frame_def["texture"])
@@ -210,7 +210,7 @@ func _play_retirement_or_revival(unit: Dictionary, revival: Dictionary) -> Dicti
 		or not SchemaChecks.is_int(unit.get("x"))
 		or not SchemaChecks.is_int(unit.get("y"))
 	):
-		return {"ok": false, "error": "地图退场单位或位置无效"}
+		return {"ok": false, "error": "INVALID_RETIREMENT_UNIT"}
 	_revival_unit = unit.duplicate(true) if not revival.is_empty() else {}
 	var actors: Array = _map.content.get("units", []).duplicate(true)
 	var found: bool = false
@@ -221,7 +221,7 @@ func _play_retirement_or_revival(unit: Dictionary, revival: Dictionary) -> Dicti
 				actor["hp"] = int(revival["hpBefore"])
 			found = true
 	if not found:
-		return {"ok": false, "error": "地图退场单位不在显示副本中"}
+		return {"ok": false, "error": "MISSING_RETIREMENT_TARGET"}
 	_revival_actors = actors
 	_map.set_units(actors)
 	_retire_gate_model = _RetirementTimeline.new(unit, effects)

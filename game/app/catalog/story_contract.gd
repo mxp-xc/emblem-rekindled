@@ -7,6 +7,7 @@ const Constants = preload("res://core/domain_constants.gd")
 const Enums = preload("res://core/domain_enums.gd")
 const SchemaChecks = preload("res://core/schema_checks.gd")
 const Clones = preload("res://gameplay/battle_clones.gd")
+const Deployment = preload("res://gameplay/deployment_binder.gd")
 
 
 # 校验单个关卡合并并解析文本后的完整 story 结构与资源存在性。
@@ -18,12 +19,7 @@ static func validate(
 	height: int,
 	records: Array = []
 ) -> Dictionary:
-	var temp_pool: Array = rules.get("chapterRules", {}).get("temporarySourcePool", [])
-	var temp_bounds := (
-		Vector2i(int(temp_pool[0]), int(temp_pool[-1]))
-		if not temp_pool.is_empty()
-		else Vector2i(95, 104)
-	)
+	var temp_bounds: Vector2i = Deployment.temporary_pool_bounds(rules)
 	var clone_check: Dictionary = Clones.definition(
 		story.get("periodicClones"), records, temp_bounds
 	)

@@ -341,12 +341,7 @@ func _snapshot_context(
 		return summons
 	var clone_source: Dictionary = value.duplicate()
 	clone_source["units"] = summons["staticUnits"]
-	var temp_pool: Array = catalog.rules.get("chapterRules", {}).get("temporarySourcePool", [])
-	var temp_bounds := (
-		Vector2i(int(temp_pool[0]), int(temp_pool[-1]))
-		if not temp_pool.is_empty()
-		else Vector2i(95, 104)
-	)
+	var temp_bounds: Vector2i = Deployment.temporary_pool_bounds(catalog.rules)
 	var clones: Dictionary = Clones.saved_bindings(
 		story.get("periodicClones"), records, clone_source, temp_bounds
 	)

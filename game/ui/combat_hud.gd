@@ -11,7 +11,7 @@ var independent: bool = false
 var hp: Dictionary = {}
 var shake := Vector2.ZERO
 var safe_area: Rect2 = Rect2()
-var _assets: RefCounted
+var _assets: UiAssets
 var _units: Array = []
 var _forecasts: Dictionary = {}
 var _interface: Dictionary = {}
@@ -20,13 +20,13 @@ var _textures: Dictionary = {}
 
 
 # 绑定共享 UiAssets 贴图字典与战斗 HUD 布局元数据（零重复纹理加载，支持换关幂等重绑）。
-func setup(content: Dictionary, shared_assets: RefCounted = null) -> void:
+func setup(content: Dictionary, shared_assets: UiAssets = null) -> void:
 	_interface = content["interface"]
 	_metadata = _interface["battleHud"]
 	_assets = shared_assets if shared_assets != null else UiAssets.new()
 	if shared_assets == null:
-		_assets.call("bind_content", content)
-	_textures = _assets.call("textures_dictionary")
+		_assets.bind_content(content)
+	_textures = _assets.textures_dictionary()
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -243,15 +243,8 @@ func _draw_icon(key: String, pos: Vector2, factor: float) -> void:
 	if not _textures.has(key):
 		return
 	var texture: Texture2D = _textures[key]
-	var offsets: Array = _interface["textures"][key].get("originalOffset", [0, 0])
-	draw_texture_rect(
-		texture,
-		Rect2(
-			pos + Vector2(float(offsets[0]), float(offsets[1])) * factor,
-			texture.get_size() * factor
-		),
-		false
-	)
+	var offset: Vector2 = _assets.texture_offset(key)
+	draw_texture_rect(texture, Rect2(pos + offset * factor, texture.get_size() * factor), false)
 
 
 func _draw_number(value: String, pos: Vector2, factor: float, centered: bool) -> void:

@@ -67,14 +67,14 @@ class ChapterImportTest(unittest.TestCase):
             contextlib.nullcontext()
             if SOURCE_JAR.is_file()
             else patch(
-                "emblem_dev.commands.content.definitions.read_deployment",
+                "emblem_dev.content.chapter1.read_deployment",
                 return_value=fallback,
             )
         )
         with (
             tempfile.TemporaryDirectory() as temporary,
             read_ctx,
-            patch("emblem_dev.commands.content.chapter1.export_native") as export,
+            patch("emblem_dev.content.chapter1.export_native") as export,
             contextlib.redirect_stdout(io.StringIO()),
         ):
             import_chapter(

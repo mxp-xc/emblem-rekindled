@@ -156,13 +156,13 @@ class EncounterImportTest(unittest.TestCase):
             contextlib.nullcontext()
             if SOURCE_JAR.is_file()
             else patch(
-                "emblem_dev.commands.content.definitions.read_deployment",
+                "emblem_dev.content.chapter1.read_deployment",
                 side_effect=fake_read,
             )
         )
         with (
             read_ctx,
-            patch("emblem_dev.commands.content.chapter1.export_native") as export,
+            patch("emblem_dev.content.chapter1.export_native") as export,
             contextlib.redirect_stdout(io.StringIO()),
         ):
             import_chapter(
@@ -180,13 +180,13 @@ class EncounterImportTest(unittest.TestCase):
             contextlib.nullcontext()
             if SOURCE_JAR.is_file()
             else patch(
-                "emblem_dev.commands.content.definitions.read_deployment",
+                "emblem_dev.content.chapter1.read_deployment",
                 side_effect=fake_read,
             )
         )
         with (
             read_ctx_m19,
-            patch("emblem_dev.commands.content.chapter1.export_native") as export,
+            patch("emblem_dev.content.chapter1.export_native") as export,
             contextlib.redirect_stdout(io.StringIO()),
         ):
             import_chapter(
@@ -206,7 +206,7 @@ class EncounterImportTest(unittest.TestCase):
             with (
                 self.subTest(battle=battle),
                 patch(
-                    "emblem_dev.commands.content.chapter1.update_chapter",
+                    "emblem_dev.content.chapter1.update_chapter",
                     return_value={"contexts": []},
                 ) as update,
                 contextlib.redirect_stdout(io.StringIO()),

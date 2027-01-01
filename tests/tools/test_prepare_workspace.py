@@ -10,7 +10,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 from emblem_dev import workspace
-from emblem_dev.commands import workspace as workspace_commands
 
 
 class WorkspaceTest(unittest.TestCase):
@@ -86,16 +85,16 @@ class WorkspaceTest(unittest.TestCase):
         self.run.assert_not_called()
 
     def test_reuse_js_only_and_never_overwrites(self):
-        workspace_commands.reuse_js(self.source)
+        workspace.reuse_js(self.source)
         link = self.target / "node_modules"
         self.assertEqual(link.resolve(), self.source / "node_modules")
         self.assertFalse((self.target / ".venv").exists())
         with self.assertRaises(FileExistsError):
-            workspace_commands.reuse_js(self.source)
+            workspace.reuse_js(self.source)
         link.unlink()
         link.symlink_to(self.source / "missing")
         with self.assertRaises(FileExistsError):
-            workspace_commands.reuse_js(self.source)
+            workspace.reuse_js(self.source)
 
     def test_configuration_conflicts_fail_before_commands(self):
         for name in workspace.JS_CONFIGURATION:
@@ -106,7 +105,7 @@ class WorkspaceTest(unittest.TestCase):
                 self.subTest(name=name),
                 self.assertRaisesRegex(ValueError, "Configuration differs"),
             ):
-                workspace_commands.reuse_js(self.source)
+                workspace.reuse_js(self.source)
             self.run.assert_not_called()
             path.write_bytes(original)
 
@@ -114,12 +113,12 @@ class WorkspaceTest(unittest.TestCase):
         for name in ("pyproject.toml", "uv.lock", "gdlintrc"):
             path = self.target / name
             path.write_bytes(path.read_bytes() + b"#different\n")
-        workspace_commands.reuse_js(self.source)
+        workspace.reuse_js(self.source)
         link = self.target / "node_modules"
         self.assertEqual(link.resolve(), self.source / "node_modules")
 
     def test_setup_link_validates_and_skips_bun(self):
-        workspace_commands.reuse_js(self.source)
+        workspace.reuse_js(self.source)
         self.run.reset_mock()
         with contextlib.redirect_stdout(io.StringIO()):
             workspace.setup(self.target)
@@ -135,7 +134,7 @@ class WorkspaceTest(unittest.TestCase):
         executable = self.source / "node_modules/.bin/prettier"
         executable.chmod(0o644)
         with self.assertRaisesRegex(ValueError, "Installed executable"):
-            workspace_commands.reuse_js(self.source)
+            workspace.reuse_js(self.source)
         self.run.assert_not_called()
         executable.chmod(0o755)
         for result in (
@@ -144,28 +143,28 @@ class WorkspaceTest(unittest.TestCase):
         ):
             with patch.object(workspace.subprocess, "run", return_value=result):
                 with self.assertRaisesRegex(ValueError, "Git-ignored"):
-                    workspace_commands.reuse_js(self.source)
+                    workspace.reuse_js(self.source)
             self.assertFalse((self.target / "node_modules").exists())
 
     def test_copy_local_whitelist_and_no_overwrite(self):
         (self.source / "AGENTS.local.md").write_text("machine settings")
         (self.source / ".secrets").mkdir()
         (self.source / ".secrets/token").write_text("fixture secret")
-        workspace_commands.copy_local(self.source)
+        workspace.copy_local(self.source)
         copied = [self.target / "AGENTS.local.md"]
         self.assertEqual(copied[0].read_text(), "machine settings")
         self.assertFalse((self.target / ".secrets").exists())
         with self.assertRaises(FileExistsError):
-            workspace_commands.copy_local(self.source)
+            workspace.copy_local(self.source)
         copied[0].unlink()
         copied[0].symlink_to(self.target / "missing")
         with self.assertRaises(FileExistsError):
-            workspace_commands.copy_local(self.source)
+            workspace.copy_local(self.source)
 
     def test_status_is_read_only(self):
         before = list(self.target.iterdir())
         with contextlib.redirect_stdout(io.StringIO()) as output:
-            workspace_commands.status()
+            workspace.status()
         self.assertIn(".venv: missing", output.getvalue())
         self.assertEqual(list(self.target.iterdir()), before)
         self.run.assert_not_called()

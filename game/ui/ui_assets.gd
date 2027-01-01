@@ -68,6 +68,13 @@ func textures_dictionary() -> Dictionary:
 	return _bound_textures
 
 
+# 按武器分类位掩码返回对应的图标标识与绝对贴图路径。
+static func equip_mask_icon_entry(interface: Dictionary, mask_bit: int) -> Dictionary:
+	var icon_id: String = str(interface["equipMaskIcons"][str(mask_bit)])
+	var texture: String = str(interface["textures"][icon_id]["texture"])
+	return {"id": icon_id, "texture": "res://" + texture.trim_prefix("res://")}
+
+
 # 返回 interface.textures[key] 声明的原生绘制偏移（originalOffset），缺省为 Vector2.ZERO。
 func texture_offset(key: String) -> Vector2:
 	var raw_textures: Variant = _interface.get("textures", {})

@@ -9,9 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from emblem_dev import delivery
-from emblem_dev.commands import build
-from emblem_dev.commands.build import publish_android, publish_web
-from emblem_dev.delivery import verify_apk
+from emblem_dev.delivery import publish_android, publish_web, verify_apk
 
 
 class DeliveryTest(unittest.TestCase):
@@ -44,15 +42,15 @@ class DeliveryTest(unittest.TestCase):
                 return "fixture" if "--short" in args else ""
 
             with (
-                patch.object(build, "ROOT", root),
-                patch.object(build, "GAME", game),
-                patch.object(build, "INFO", game / "content/build_info.json"),
+                patch.object(delivery, "ROOT", root),
+                patch.object(delivery, "GAME", game),
+                patch.object(delivery, "INFO", game / "content/build_info.json"),
                 patch.object(delivery, "run", side_effect=command),
                 patch.object(delivery, "verify_pack"),
-                patch.object(build, "publish_web") as publish,
+                patch.object(delivery, "publish_web") as publish,
                 self.assertRaisesRegex(RuntimeError, "preserving"),
             ):
-                build.export("web")
+                delivery.export("web")
             publish.assert_not_called()
             self.assertEqual(presets.read_text(), "changed by another process")
             self.assertFalse(source.with_name(source.name + ".gz").exists())
@@ -75,9 +73,9 @@ class DeliveryTest(unittest.TestCase):
             ) * 2
             presets.write_text(original)
             compressed = source.with_name(source.name + ".gz")
-            with patch.object(build, "GAME", game):
+            with patch.object(delivery, "GAME", game):
                 with self.assertRaisesRegex(RuntimeError, "fixture"):
-                    with build.compressed_catalog() as data:
+                    with delivery.compressed_catalog() as data:
                         self.assertEqual(
                             json.loads(gzip.decompress(data)), json.loads(source.read_text())
                         )
@@ -87,12 +85,12 @@ class DeliveryTest(unittest.TestCase):
                 self.assertFalse(compressed.exists())
                 self.assertEqual(presets.read_text(), original)
                 compressed.write_bytes(b"existing")
-                with self.assertRaises(FileExistsError), build.compressed_catalog():
+                with self.assertRaises(FileExistsError), delivery.compressed_catalog():
                     pass
                 self.assertEqual(compressed.read_bytes(), b"existing")
                 compressed.unlink()
                 with self.assertRaisesRegex(RuntimeError, "preserving"):
-                    with build.compressed_catalog():
+                    with delivery.compressed_catalog():
                         presets.write_text("changed by another process")
                 self.assertEqual(presets.read_text(), "changed by another process")
                 self.assertFalse(compressed.exists())
@@ -111,7 +109,7 @@ class DeliveryTest(unittest.TestCase):
                 if args[:3] == ("shell", "pm", "path"):
                     return b"package:/installed/base.apk\n"
                 if args[0] == "pull":
-                    build.shutil.copy2(apk, args[2])
+                    delivery.shutil.copy2(apk, args[2])
                 return b""
 
             with (
@@ -152,7 +150,7 @@ class DeliveryTest(unittest.TestCase):
                     raise OSError("copy failed")
 
                 patches = {
-                    "copy": patch.object(build.shutil, "copy2", side_effect=copy),
+                    "copy": patch.object(delivery.shutil, "copy2", side_effect=copy),
                     "metadata": patch.object(Path, "write_text", write),
                     "commit": patch.object(Path, "replace", replace),
                 }
@@ -211,14 +209,14 @@ class DeliveryTest(unittest.TestCase):
             tpz = root / "templates.tpz"
             with zipfile.ZipFile(tpz, "w") as archive:
                 archive.writestr("templates/version.txt", "wrong-version")
-            with patch.object(build, "ROOT", root):
+            with patch.object(delivery, "ROOT", root):
                 with self.assertRaisesRegex(ValueError, "SHA-256"):
-                    build.prepare_templates(tpz)
+                    delivery.prepare_templates(tpz)
                 self.assertFalse((root / "build").exists())
-                with patch.object(build.hashlib, "file_digest") as digest:
-                    digest.return_value.hexdigest.return_value = build.TEMPLATE_SHA
+                with patch.object(delivery.hashlib, "file_digest") as digest:
+                    digest.return_value.hexdigest.return_value = delivery.TEMPLATE_SHA
                     with self.assertRaisesRegex(ValueError, "version"):
-                        build.prepare_templates(tpz)
+                        delivery.prepare_templates(tpz)
                 self.assertFalse((root / "build").exists())
 
     def test_template_selection_uses_native_function(self):
@@ -226,17 +224,17 @@ class DeliveryTest(unittest.TestCase):
             root = Path(directory)
             tpz = root / "templates.tpz"
             with zipfile.ZipFile(tpz, "w") as archive:
-                for name in build.FILES:
+                for name in delivery.FILES:
                     archive.writestr(
                         "templates/" + name, "4.7.2.stable" if name == "version.txt" else name
                     )
                 archive.writestr("templates/unselected", "ignored")
-            with patch.object(build, "ROOT", root):
-                with patch.object(build.hashlib, "file_digest") as digest:
-                    digest.return_value.hexdigest.return_value = build.TEMPLATE_SHA
-                    build.prepare_templates(tpz)
+            with patch.object(delivery, "ROOT", root):
+                with patch.object(delivery.hashlib, "file_digest") as digest:
+                    digest.return_value.hexdigest.return_value = delivery.TEMPLATE_SHA
+                    delivery.prepare_templates(tpz)
             target = root / "build/templates/4.7.2.stable"
-            self.assertEqual({p.name for p in target.iterdir()}, set(build.FILES))
+            self.assertEqual({p.name for p in target.iterdir()}, set(delivery.FILES))
 
     def test_identity_is_read_from_apk(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -273,13 +271,13 @@ class DeliveryTest(unittest.TestCase):
                     return "fixture" if "--short" in args else ""
 
                 with (
-                    patch.object(build, "ROOT", root),
-                    patch.object(build, "GAME", game),
-                    patch.object(build, "INFO", game / "content/build_info.json"),
+                    patch.object(delivery, "ROOT", root),
+                    patch.object(delivery, "GAME", game),
+                    patch.object(delivery, "INFO", game / "content/build_info.json"),
                     patch.object(delivery, "run", side_effect=command),
                     patch.object(delivery, "verify_pack"),
                 ):
-                    build.export("web", release=release)
+                    delivery.export("web", release=release)
                 self.assertEqual(seen_flags, [expected_flag])
 
     def test_apk_asset_verification_accepts_v2_atlas_and_mp3_without_provenance(self):
@@ -307,7 +305,7 @@ class DeliveryTest(unittest.TestCase):
                 archive.writestr(
                     "assets/content/chapter_1/generated/map_music.mp3.import", "[remap]\n"
                 )
-            build.verify_exported_apk_assets(apk, catalog_bytes)
+            delivery.verify_exported_apk_assets(apk, catalog_bytes)
 
             missing_mp3 = Path(directory) / "missing_mp3.apk"
             with zipfile.ZipFile(missing_mp3, "w") as archive:
@@ -322,7 +320,7 @@ class DeliveryTest(unittest.TestCase):
                     json.dumps(manifest_payload),
                 )
             with self.assertRaisesRegex(RuntimeError, "missing exported audio"):
-                build.verify_exported_apk_assets(missing_mp3, catalog_bytes)
+                delivery.verify_exported_apk_assets(missing_mp3, catalog_bytes)
 
 
 if __name__ == "__main__":

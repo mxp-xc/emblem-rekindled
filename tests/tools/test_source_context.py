@@ -2,7 +2,7 @@
 
 import unittest
 
-from emblem_dev.commands.root import fragments
+from emblem_dev.workspace import fragments
 
 
 class SourceContextTest(unittest.TestCase):

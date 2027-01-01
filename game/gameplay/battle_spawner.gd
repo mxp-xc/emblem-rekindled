@@ -5,6 +5,7 @@ extends RefCounted
 
 const Constants = preload("res://core/domain_constants.gd")
 const Enums = preload("res://core/domain_enums.gd")
+const Deployment = preload("res://gameplay/deployment_binder.gd")
 
 const INITIAL_NOISE: Array[int] = [3, 2, 2, 2, 2, 5, 2, 0]
 
@@ -42,8 +43,7 @@ func _init(
 	_stat_caps = content["rules"]["statCaps"]
 	_chapter_id = content["entry"]["id"]
 	_battle_id = content["entry"]["battleId"]
-	var temp_pool: Array = content["rules"].get("chapterRules", {}).get("temporarySourcePool", [])
-	_temp_start = int(temp_pool[0]) if not temp_pool.is_empty() else 95
+	_temp_start = Deployment.temporary_pool_bounds(content["rules"]).x
 	for definition: Dictionary in content["units"]:
 		_definitions[int(definition["id"])] = definition
 	for row: Dictionary in content["rules"]["baseStats"]:

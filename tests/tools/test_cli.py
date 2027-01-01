@@ -16,8 +16,6 @@ from unittest.mock import MagicMock, Mock, patch
 
 from emblem_dev import cli, delivery, workspace
 from emblem_dev.checks import godot, pipeline
-from emblem_dev.commands import build, qa, root, verify
-from emblem_dev.commands import workspace as workspace_commands
 from emblem_dev.content import atlas, chapter1, configuration
 from emblem_dev.paths import ROOT
 from emblem_dev.qa import android, client, playtest
@@ -35,7 +33,7 @@ class NativeCliTest(unittest.TestCase):
         return self.runner.invoke(cli.app, list(args))
 
     def test_help_needs_no_checkout_or_environment_and_runs_no_business(self):
-        with contextlib.chdir(self.directory), patch.object(workspace_commands, "status") as status:
+        with contextlib.chdir(self.directory), patch.object(workspace, "status") as status:
             commands = (
                 (),
                 ("workspace",),
@@ -121,7 +119,7 @@ class NativeCliTest(unittest.TestCase):
             check.assert_not_called()
 
     def test_workspace_default_and_explicit_target(self):
-        with patch.object(workspace_commands, "status") as status:
+        with patch.object(workspace, "status") as status:
             self.assertEqual(self.invoke("workspace").exit_code, 0)
             status.assert_called_once_with()
         with patch.object(workspace, "setup") as setup:
@@ -147,8 +145,8 @@ class NativeCliTest(unittest.TestCase):
         web.mkdir(parents=True)
         (web / "index.html").touch()
         with (
-            patch.object(root, "ROOT", self.directory),
-            patch.object(root, "ThreadingHTTPServer") as server,
+            patch.object(delivery, "ROOT", self.directory),
+            patch.object(delivery, "ThreadingHTTPServer") as server,
         ):
             result = self.invoke("serve", "--port", "8877")
             self.assertEqual(result.exit_code, 0, result.output)
@@ -181,33 +179,33 @@ class NativeCliTest(unittest.TestCase):
 
     def test_build_and_verify_groups_preserve_native_targets_and_paths(self):
         for platform in ("web", "android"):
-            with self.subTest(platform=platform), patch.object(build, "export") as export:
+            with self.subTest(platform=platform), patch.object(delivery, "export") as export:
                 result = self.invoke("build", platform)
                 self.assertEqual(result.exit_code, 0, result.output)
                 export.assert_called_once_with(platform, release=False)
             with (
                 self.subTest(platform=platform, release=True),
-                patch.object(build, "export") as export,
+                patch.object(delivery, "export") as export,
             ):
                 result = self.invoke("build", platform, "--release")
                 self.assertEqual(result.exit_code, 0, result.output)
                 export.assert_called_once_with(platform, release=True)
         tpz = self.directory / "template archive.tpz"
         with zipfile.ZipFile(tpz, "w") as archive:
-            for name in build.FILES:
+            for name in delivery.FILES:
                 archive.writestr(
                     "templates/" + name, "4.7.2.stable" if name == "version.txt" else name
                 )
         with (
-            patch.object(build, "ROOT", self.directory),
-            patch.object(build.hashlib, "file_digest") as digest,
+            patch.object(delivery, "ROOT", self.directory),
+            patch.object(delivery.hashlib, "file_digest") as digest,
         ):
-            digest.return_value.hexdigest.return_value = build.TEMPLATE_SHA
+            digest.return_value.hexdigest.return_value = delivery.TEMPLATE_SHA
             result = self.invoke("build", "templates", str(tpz))
             self.assertEqual(result.exit_code, 0, result.output)
         self.assertEqual(
             {p.name for p in (self.directory / "build/templates/4.7.2.stable").iterdir()},
-            set(build.FILES),
+            set(delivery.FILES),
         )
         with patch.object(delivery, "verify_android") as check:
             result = self.invoke("verify", "android", "--serial", "fixture", "--apk", "current.apk")
@@ -225,8 +223,8 @@ class NativeCliTest(unittest.TestCase):
         html.read.return_value = b'<base href="./fixture/">'
         pack.read.side_effect = [b"fixture pack", b""]
         with (
-            patch.object(verify, "ROOT", self.directory),
-            patch.object(verify, "urlopen", side_effect=[html, pack]) as fetch,
+            patch.object(delivery, "ROOT", self.directory),
+            patch.object(delivery, "urlopen", side_effect=[html, pack]) as fetch,
             patch.object(delivery, "verify_pack") as check,
         ):
             result = self.invoke("verify", "web", "--origin", "http://127.0.0.1:8877")
@@ -246,7 +244,7 @@ class NativeCliTest(unittest.TestCase):
         module = self.directory / "case.py"
         module.write_text("CASES = {'a': None, 'b': None}\n")
         with (
-            patch.object(qa, "Playtest") as device,
+            patch.object(client, "Playtest") as device,
             patch.object(android, "Flow") as flow,
             patch.object(android, "run_cases") as run,
         ):
@@ -395,7 +393,7 @@ class NativeCliTest(unittest.TestCase):
     def test_main_formats_usage_and_operational_failures_with_exit_status(self):
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(cli.main(["serve", "--invalid"]), 2)
-            with patch.object(root, "ROOT", self.directory):
+            with patch.object(delivery, "ROOT", self.directory):
                 self.assertEqual(cli.main(["serve"]), 1)
             with patch.object(godot, "check", return_value=9):
                 self.assertEqual(cli.main(["check", "game"]), 9)

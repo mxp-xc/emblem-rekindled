@@ -7,6 +7,7 @@ signal closed
 signal command_requested(operation: String, details: Dictionary)
 
 const Constants = preload("res://core/domain_constants.gd")
+const InventoryTransactions = preload("res://features/world/inventory_transactions.gd")
 const ExchangeScreen = preload("res://ui/exchange_screen.gd")
 const ItemDetails = preload("res://ui/item_details.gd")
 const NavigableView = preload("res://ui/navigable_view.gd")
@@ -16,24 +17,18 @@ const PixelSoftkeyBar = preload("res://ui/primitives/pixel_softkey_bar.gd")
 const PixelSurface = preload("res://ui/primitives/pixel_surface.gd")
 const PixelTheme = preload("res://ui/pixel_theme.gd")
 const PixelTokens = preload("res://ui/pixel_tokens.gd")
+const SafeViewportBox = preload("res://ui/layout/safe_viewport_box.gd")
 const UiAssets = preload("res://ui/ui_assets.gd")
-
-const NOTICE_TEXTS: Dictionary = {
-	"WAREHOUSE_FULL": "仓库已满",
-	"INVENTORY_FULL": "人物携带已满",
-	"INSUFFICIENT_GOLD": "你的钱不够。",
-	"PURCHASE_TO_WAREHOUSE": "人物携带已满\n存入仓库",
-	"SAVE_FAILED": "保存未完成，物品和资金未改变，请重试。",
-}
 
 var page: String = "overview"
 var stage: String = "tabs"
 
 var _content: Dictionary = {}
-var _assets: RefCounted
+var _assets: UiAssets
 var _progress: Dictionary = {}
 var _view_meta: Dictionary = {}
 var _safe_area: Rect2 = Rect2()
+var _safe_box: SafeViewportBox
 var _header_rect: Rect2 = Rect2()
 var _shop_rect: Rect2 = Rect2()
 var _px_scale: int = 3
@@ -62,18 +57,18 @@ var _price: Label
 var _scroll: ScrollContainer
 var _rows: VBoxContainer
 var _operations: PanelContainer
-var _operations_surface: Control
+var _operations_surface: PixelSurface
 var _operation_rows: VBoxContainer
-var _footer: Control
-var _exchange: Control
-var _softkeys: Control
-var _confirm_modal: Control
-var _notice_surface: Control
+var _footer: ItemDetails
+var _exchange: ExchangeScreen
+var _softkeys: PixelSoftkeyBar
+var _confirm_modal: PixelConfirmModal
+var _notice_surface: PixelSurface
 var _notice_label: Label
 
 
 # 初始化世界整备控件树，或换关时原地重绑共享贴图、物品详情表与双人交换视图。
-func setup(content: Dictionary, shared_assets: RefCounted = null) -> void:
+func setup(content: Dictionary, shared_assets: UiAssets = null) -> void:
 	_content = content
 	var timing: Dictionary = (
 		content.get("timing", {}) if content.get("timing") is Dictionary else {}
@@ -105,16 +100,21 @@ func setup(content: Dictionary, shared_assets: RefCounted = null) -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_safe_box = SafeViewportBox.new()
+	_safe_box.landscape_adaptive = false
+	_safe_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_safe_box)
 	_build_ui(content)
 	resized.connect(_layout)
 	_operations.minimum_size_changed.connect(_layout)
 	hide()
 
 
-# 更新系统移动安全区并同步内部确认框与整体排布。
+# 更新系统移动安全区并同步内部安全区容器、确认框与整体排布。
 func set_safe_area(area: Rect2) -> void:
 	if _safe_area != area:
 		_safe_area = area
+		_sync_safe_box()
 		if _confirm_modal != null:
 			_confirm_modal.set_safe_area(_safe_bounds())
 		_layout()
@@ -144,7 +144,7 @@ func present(progress: Dictionary, view_meta: Dictionary = {}) -> void:
 		var btn := Button.new()
 		btn.name = "Party_%d" % uid
 		btn.tooltip_text = str(member.get("name", ""))
-		btn.icon = _resolve_member_icon(uid)
+		btn.icon = InventoryTransactions.resolve_member_icon(_content, _assets, uid)
 		btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		btn.expand_icon = true
 		btn.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -389,66 +389,6 @@ func _build_ui(content: Dictionary) -> void:
 	_notice_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 
-func _resolve_member_icon(unit_id: int) -> Texture2D:
-	var anim: Variant = _content.get("mapAnimations", {}).get("units", {}).get(str(unit_id), {})
-	if anim is Dictionary and anim.get("frames") is Array and not anim["frames"].is_empty():
-		var raw := str(anim["frames"][0].get("texture", ""))
-		var entry: Dictionary = (
-			_content.get("entry", {}) if _content.get("entry") is Dictionary else {}
-		)
-		var base := str(entry.get("spriteDirectory", entry.get("resourceDirectory", "")))
-		var path: String = (
-			raw
-			if raw.begins_with("res://")
-			else ("res://" + raw.trim_prefix("/") if base.is_empty() else base.path_join(raw))
-		)
-		if ResourceLoader.exists(path):
-			return PixelTheme.sprite_icon(load(path) as Texture2D)
-	return _assets.portrait_for_unit(unit_id)
-
-
-func _can_member_equip(member: Dictionary, held: Dictionary) -> bool:
-	var equip_map: Variant = _view_meta.get("canEquip", {})
-	var uid_key := str(int(member["id"]))
-	if equip_map is Dictionary and equip_map.get(uid_key) is Dictionary:
-		var item_key: String = (
-			str(held["id"]) if held.has("id") else "tpl:%d" % int(held["templateId"])
-		)
-		if equip_map[uid_key].has(item_key):
-			return bool(equip_map[uid_key][item_key])
-	var meta: Dictionary = _assets.item_meta(int(held["templateId"]))
-	return (int(member.get("equipMask", 0)) & int(meta.get("categoryMask", 0))) != 0
-
-
-func _sale_price_for(held: Dictionary) -> int:
-	var prices: Variant = _view_meta.get("salePrices", {})
-	var item_id := str(held.get("id", ""))
-	if prices is Dictionary and prices.has(item_id):
-		return int(prices[item_id])
-	var dur: int = int(held.get("durability", 0))
-	if dur <= 0:
-		return 1
-	var meta: Dictionary = _assets.item_meta(int(held["templateId"]))
-	var half: int = floori(float(meta.get("price", 0)) * 0.5)
-	var max_dur: int = int(meta.get("defaultDurability", 0))
-	return half if max_dur <= 0 else floori(float(half) * float(dur) / float(max_dur))
-
-
-func _preflight_error(operation: String, item: Dictionary) -> String:
-	var bag_full: bool = _progress["party"][_index]["inventory"].size() >= Constants.BAG_CAPACITY
-	var wh_full: bool = _progress["warehouse"].size() >= Constants.WAREHOUSE_CAPACITY
-	if operation == "take" and bag_full:
-		return "INVENTORY_FULL"
-	if operation == "deposit" and wh_full:
-		return "WAREHOUSE_FULL"
-	if operation == "buy":
-		if int(_progress.get("gold", 0)) < int(item.get("price", 0)):
-			return "INSUFFICIENT_GOLD"
-		if bag_full and wh_full:
-			return "WAREHOUSE_FULL"
-	return ""
-
-
 func _preview_actor(index: int) -> void:
 	var valid_page: bool = (
 		page in ["overview", "partner"] and not (page == "partner" and index == _source_index)
@@ -520,14 +460,9 @@ func _exchange_intent(kind: String, details: Dictionary) -> void:
 
 
 func _tab_items(index: int) -> Array:
-	if page == "warehouse":
-		return _progress["warehouse"] if index == 0 else _progress["party"][_index]["inventory"]
-	if page == "shop" and index == 0:
-		var stock: Variant = _view_meta.get(
-			"shopStockSpecial" if _shop_special else "shopStockNormal", []
-		)
-		return stock if stock is Array else []
-	return _progress["party"][_index]["inventory"]
+	return InventoryTransactions.tab_items(
+		page, index, _progress, _index, _view_meta, _shop_special
+	)
 
 
 func _change_tab(index: int) -> void:
@@ -563,7 +498,11 @@ func _select_item(index: int) -> void:
 	_item_index = index
 	_footer.present(_items[index])
 	if page == "shop" and stage == "items":
-		var val: int = int(_items[index]["price"]) if _tab == 0 else _sale_price_for(_items[index])
+		var val: int = (
+			int(_items[index]["price"])
+			if _tab == 0
+			else InventoryTransactions.sale_price_for(_view_meta, _items[index])
+		)
 		_price.text = "单价 %dG" % val
 
 
@@ -576,33 +515,16 @@ func _ask(index: int) -> void:
 	stage = "items"
 	_select_item(index)
 	_click_selected = index
-	var op: String = (
-		("take" if _tab == 0 else "deposit")
-		if page == "warehouse"
-		else ("buy" if _tab == 0 else "sell")
+	var req: Dictionary = InventoryTransactions.build_transaction_request(
+		page, _tab, _items[index], _progress, _index, _view_meta, _shop_special, _assets
 	)
-	_pending_details = {"unit": _progress["party"][_index]["id"]}
-	if op == "buy":
-		_pending_details["template"] = int(_items[index]["templateId"])
-		_pending_details["special"] = _shop_special
-	else:
-		_pending_details["item"] = _items[index]["id"]
-	var preflight: String = _preflight_error(op, _items[index])
-	if not preflight.is_empty():
-		_show_notice(preflight)
+	_pending_details = req["details"]
+	if not req["ok"]:
+		_show_notice(str(req["error"]))
 		return
-	var meta: Dictionary = _assets.item_meta(int(_items[index]["templateId"]))
-	var item_name := str(meta.get("name", {}).get("text", meta.get("name", "")))
-	var prompt: String
-	if page == "warehouse":
-		prompt = "确认要%s%s吗？" % ["取出" if _tab == 0 else "放回仓库：", item_name]
-	elif _tab == 0:
-		prompt = "%s %d金，确认购买吗？" % [item_name, int(_items[index]["price"])]
-	else:
-		prompt = "确认要卖出%s（%d金）吗？" % [item_name, _sale_price_for(_items[index])]
 	stage = "confirm"
 	_render()
-	_confirm_modal.present(prompt, "整备确认", "确认", "取消", false)
+	_confirm_modal.present(str(req["prompt"]), "整备确认", "确认", "取消", false)
 
 
 func _accept() -> void:
@@ -644,7 +566,7 @@ func _show_notice(code: String) -> void:
 	_return_stage = stage
 	stage = "notice"
 	_notice_surface.set_variant("header" if code == "PURCHASE_TO_WAREHOUSE" else "danger")
-	_notice_label.text = str(NOTICE_TEXTS.get(code, "操作未完成，请重试。"))
+	_notice_label.text = InventoryTransactions.notice_text(code)
 	_notice_remaining = 31.0 * _tick_seconds
 	_notice_surface.show()
 	_render()
@@ -658,14 +580,15 @@ func _render() -> void:
 	_heading.visible = show_party
 	_header_icon.visible = show_party
 	_party_scroll.visible = show_party
+	var source_member: Dictionary = (
+		_progress["party"][_source_index] if _source_index >= 0 else owner
+	)
+	var header_tabs: Dictionary = InventoryTransactions.header_and_tabs(
+		page, owner, source_member, _progress, _shop_special
+	)
 	if show_party and _index < _party.get_child_count():
 		_header_icon.texture = (_party.get_child(_index) as Button).icon
-		if page == "partner":
-			_heading.text = "%s ↔ %s" % [_progress["party"][_source_index]["name"], owner["name"]]
-		else:
-			_heading.text = (
-				"%s (%d/%d)" % [owner["name"], owner["inventory"].size(), Constants.BAG_CAPACITY]
-			)
+		_heading.text = str(header_tabs["heading"])
 	for btn_idx: int in range(_party.get_child_count()):
 		var p_btn := _party.get_child(btn_idx) as Button
 		p_btn.disabled = (
@@ -683,27 +606,19 @@ func _render() -> void:
 	_scroll.visible = page not in ["operations", "exchange"]
 	_exchange.visible = page == "exchange"
 	if page == "exchange" and stage != "notice":
-		var partner: Dictionary = {}
-		for member: Dictionary in _progress["party"]:
-			if int(member["id"]) == _partner_id:
-				partner = member
-				break
-		_exchange.present(_progress["party"][_source_index], partner)
+		_exchange.present(
+			_progress["party"][_source_index],
+			InventoryTransactions.find_partner(_progress, _partner_id)
+		)
 	_footer.hide()
 	_notice_surface.visible = stage == "notice"
 	_softkeys.visible = page != "exchange" and stage != "confirm"
 	_softkeys.configure_primary("确认", stage != "notice", stage != "notice")
 	_softkeys.configure_back("返回", true, true)
-	if page == "warehouse":
-		(_tabs.get_child(0) as Button).text = (
-			"仓库 (%d/%d)" % [_progress["warehouse"].size(), Constants.WAREHOUSE_CAPACITY]
-		)
-		(_tabs.get_child(1) as Button).text = (
-			"%s (%d/%d)" % [owner["name"], owner["inventory"].size(), Constants.BAG_CAPACITY]
-		)
-	elif page == "shop":
-		(_tabs.get_child(0) as Button).text = "隐藏商店" if _shop_special else "购买商品"
-		(_tabs.get_child(1) as Button).text = "卖出持有"
+	var tab_labels: Array = header_tabs["tabs"]
+	if not str(tab_labels[0]).is_empty():
+		(_tabs.get_child(0) as Button).text = str(tab_labels[0])
+		(_tabs.get_child(1) as Button).text = str(tab_labels[1])
 	_rebuild_item_rows(owner)
 	_layout()
 	if stage in ["confirm", "notice"]:
@@ -730,35 +645,23 @@ func _rebuild_item_rows(owner: Dictionary) -> void:
 		page in ["overview", "operations", "partner"]
 		or (page in ["warehouse", "shop"] and _tab == 1)
 	)
-	var equipped_id: String = str(owner.get("equippedInstanceId", "")) if owner_bag else ""
 	for idx: int in range(_items.size()):
-		var held: Dictionary = _items[idx]
-		var tid: int = int(held["templateId"])
-		var meta: Dictionary = _assets.item_meta(tid)
-		var item_name := str(meta.get("name", {}).get("text", meta.get("name", "")))
-		var equip_ok: bool = tid >= 60 or _can_member_equip(owner, held)
-		var title_str: String = item_name if equip_ok else "%s (不可装)" % item_name
-		var dur: int = int(held.get("durability", 0))
-		var dur_str: String = "-" if dur <= 0 else str(dur)
-		var right_str: String = dur_str
-		var right_col: Color = PixelTokens.TEXT_GOLD if equip_ok else PixelTokens.TEXT_MUTED
-		if page == "shop":
-			var price_val: int = int(held["price"]) if _tab == 0 else _sale_price_for(held)
-			right_str = "%s · %dG" % [dur_str, price_val]
-			if _tab == 0 and int(_progress.get("gold", 0)) < price_val:
-				right_col = PixelTokens.TEXT_DANGER
+		var vm: Dictionary = InventoryTransactions.item_row_model(
+			page, _tab, owner, owner_bag, _items[idx], _progress, _view_meta, _assets
+		)
 		var row := PixelRowButton.new()
 		row.name = "Item_%d" % idx
 		row.bind_assets(_assets)
 		row.set_px_scale(_px_scale)
 		row.reserve_icon_slot = true
 		row.configure(
-			title_str, right_str, _assets.item_icon(tid), stage not in ["confirm", "notice"]
+			str(vm["title"]),
+			str(vm["rightText"]),
+			_assets.item_icon(int(vm["templateId"])),
+			stage not in ["confirm", "notice"]
 		)
-		row.set_value(right_str, right_col)
-		row.set_equipped(
-			owner_bag and not equipped_id.is_empty() and str(held.get("id", "")) == equipped_id
-		)
+		row.set_value(str(vm["rightText"]), vm["rightColor"])
+		row.set_equipped(bool(vm["equipped"]))
 		row.focus_entered.connect(_select_item.bind(idx))
 		row.pressed.connect(_shop_select.bind(idx) if page == "shop" else _ask.bind(idx))
 		_rows.add_child(row)
@@ -767,21 +670,24 @@ func _rebuild_item_rows(owner: Dictionary) -> void:
 		_select_item(_item_index)
 
 
+func _sync_safe_box() -> SafeViewportBox:
+	var local_safe: Rect2 = (
+		Rect2(_safe_area.position - position, _safe_area.size)
+		if _safe_area.has_area()
+		else Rect2(Vector2.ZERO, size)
+	)
+	_safe_box.set_safe_area(local_safe)
+	return _safe_box
+
+
 func _safe_bounds() -> Rect2:
-	var full := Rect2(Vector2.ZERO, size)
-	if not _safe_area.has_area() or not full.has_area():
-		return full if full.has_area() else _safe_area
-	var clipped: Rect2 = Rect2(_safe_area.position - position, _safe_area.size).intersection(full)
-	return clipped if clipped.has_area() else full
+	return (
+		_sync_safe_box().effective_safe_area() if _safe_box != null else Rect2(Vector2.ZERO, size)
+	)
 
 
 func _portrait_canvas() -> Rect2:
-	var safe: Rect2 = _safe_bounds()
-	var width: float = minf(safe.size.x, safe.size.y * 0.75)
-	return Rect2(
-		Vector2(safe.position.x + (safe.size.x - width) * 0.5, safe.position.y),
-		Vector2(width, safe.size.y)
-	)
+	return _sync_safe_box().content_area() if _safe_box != null else Rect2(Vector2.ZERO, size)
 
 
 func _layout() -> void:
@@ -808,36 +714,13 @@ func _layout() -> void:
 	var party_h: float = maxf(PixelTokens.MIN_TOUCH_PX + float(4 * u), float(20 * u))
 	_party_scroll.position = area.position + Vector2(float(4 * u), head_h + float(2 * u))
 	_party_scroll.size = Vector2(maxf(48.0, area.size.x - float(8 * u)), party_h)
-	var party_sz := Vector2(
-		maxf(PixelTokens.MIN_TOUCH_PX, float(18 * u)), maxf(PixelTokens.MIN_TOUCH_PX, float(16 * u))
-	)
-	var hi_box := _flat_box(PixelTokens.ROW_SELECTED, PixelTokens.BORDER_GOLD, maxi(2, u - 1))
-	var lock_box := _flat_box(PixelTokens.ROW_LOCKED, PixelTokens.BORDER_GOLD, maxi(2, u - 1))
-	var norm_box := _flat_box(PixelTokens.BG_ELEVATED, PixelTokens.BORDER_METAL, maxi(1, u / 2))
-	for idx: int in range(_party.get_child_count()):
-		var btn := _party.get_child(idx) as Button
-		btn.custom_minimum_size = party_sz
-		btn.add_theme_constant_override("icon_max_width", 12 * u)
-		var p_box: StyleBoxFlat = (
-			lock_box
-			if (page == "partner" and idx == _source_index)
-			else (hi_box if idx == _index else norm_box)
-		)
-		for st: String in ["normal", "hover", "pressed", "focus", "disabled"]:
-			btn.add_theme_stylebox_override(st, p_box)
 	var tab_h: float = minf(maxf(PixelTokens.MIN_TOUCH_PX, float(18 * u)), area.size.y * 0.14)
 	_tabs.position = area.position
 	_tabs.size = Vector2(area.size.x, tab_h)
 	var body_sz: int = PixelTokens.font_size("body", u)
-	for t_idx: int in range(_tabs.get_child_count()):
-		var tab_btn := _tabs.get_child(t_idx) as Button
-		tab_btn.custom_minimum_size = Vector2(maxf(48.0, (area.size.x - 2.0) * 0.5), tab_h)
-		tab_btn.add_theme_font_size_override("font_size", body_sz)
-		for st: String in ["normal", "hover", "pressed", "focus", "disabled"]:
-			tab_btn.add_theme_stylebox_override(st, hi_box if t_idx == _tab else norm_box)
-		tab_btn.add_theme_color_override(
-			"font_color", PixelTokens.TEXT_FOCUS if t_idx == _tab else PixelTokens.TEXT_SECONDARY
-		)
+	InventoryTransactions.style_party_and_tabs(
+		_party, _tabs, page, _index, _source_index, _tab, area.size.x, tab_h, u, body_sz
+	)
 	var shop_h: float = maxf(24.0, float(18 * u))
 	_shop_rect = Rect2(area.position + Vector2(0.0, tab_h + float(u)), Vector2(area.size.x, shop_h))
 	_gold.position = _shop_rect.position + Vector2(float(6 * u), 0.0)
@@ -910,13 +793,3 @@ static func _add_label(parent: Node, align: HorizontalAlignment, col: Color) -> 
 	label.add_theme_color_override("font_shadow_color", PixelTokens.TEXT_SHADOW)
 	parent.add_child(label)
 	return label
-
-
-static func _flat_box(bg: Color, border: Color, border_w: int) -> StyleBoxFlat:
-	var box := StyleBoxFlat.new()
-	box.bg_color = bg
-	box.border_color = border
-	box.set_border_width_all(border_w)
-	box.set_corner_radius_all(0)
-	box.anti_aliasing = false
-	return box

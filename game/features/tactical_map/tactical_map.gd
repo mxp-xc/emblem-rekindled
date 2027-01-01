@@ -245,7 +245,7 @@ func rebind_units(data: Dictionary, changed_ids: Array[int]) -> Dictionary:
 		or not entry is Dictionary
 		or not entry.get("resourceDirectory") is String
 	):
-		return {"ok": false, "error": "人物表现绑定来源无效"}
+		return {"ok": false, "error": "INVALID_UNIT_REBIND_SOURCE"}
 	var ids: Dictionary = {}
 	for unit: Dictionary in data["units"]:
 		ids[int(unit["id"])] = true
@@ -253,10 +253,10 @@ func rebind_units(data: Dictionary, changed_ids: Array[int]) -> Dictionary:
 	var dir: String = str(entry["resourceDirectory"])
 	for id: int in changed_ids:
 		if not ids.has(id) or pending.has(id):
-			return {"ok": false, "error": "人物表现绑定身份无效: " + str(id)}
+			return {"ok": false, "error": "INVALID_UNIT_REBIND_ID", "id": id}
 		var parsed: Dictionary = _load_frame_set(anims["units"].get(str(id)), dir, true)
 		if not bool(parsed["ok"]):
-			return {"ok": false, "error": "%s: %d" % [str(parsed["error"]), id]}
+			return {"ok": false, "error": str(parsed["error"]), "id": id}
 		pending[id] = parsed
 	for id: int in pending:
 		animation_frames[id] = pending[id]["frames"]
@@ -664,20 +664,20 @@ func _load_frame_set(def: Variant, dir: String, strict: bool) -> Dictionary:
 		or not def.get("frames") is Array
 		or (strict and def["frames"].is_empty())
 	):
-		return {"ok": false, "error": "缺少人物动画", "frames": [], "boxes": []}
+		return {"ok": false, "error": "MISSING_UNIT_ANIMATION", "frames": [], "boxes": []}
 	var frames: Array[Texture2D] = []
 	var boxes: Array[Rect2] = []
 	for frame: Variant in def["frames"]:
 		if not frame is Dictionary or not frame.get("texture") is String:
 			if strict:
-				return {"ok": false, "error": "人物动画资源无效"}
+				return {"ok": false, "error": "INVALID_UNIT_ANIMATION_TEXTURE"}
 			continue
 		var path: String = _resolve_path(dir, str(frame["texture"]))
 		if strict and not ResourceLoader.exists(path):
-			return {"ok": false, "error": "人物动画资源无效"}
+			return {"ok": false, "error": "INVALID_UNIT_ANIMATION_TEXTURE"}
 		var res: Resource = load(path) if (not strict or ResourceLoader.exists(path)) else null
 		if strict and not res is Texture2D:
-			return {"ok": false, "error": "人物动画不是贴图"}
+			return {"ok": false, "error": "INVALID_UNIT_ANIMATION_TEXTURE"}
 		var tex: Texture2D = res as Texture2D
 		frames.append(tex)
 		var fb: Vector2 = tex.get_size() if tex != null else Vector2(24.0, 24.0)

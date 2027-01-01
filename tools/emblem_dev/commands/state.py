@@ -1,4 +1,4 @@
-"""读取 Android 状态或显式修改速率。"""
+"""读取 Android 状态或显式修改速率（薄 CLI 入口）。"""
 
 import json
 from typing import Annotated
@@ -9,11 +9,8 @@ from emblem_dev.qa import client
 
 app = typer.Typer(help="读取 Android 状态或显式修改速率。")
 
-SPEED_HELP = "合法速率：(" + ",".join(map(str, client.SPEEDS)) + ")"
 
-
-def speed_parameter(value: int) -> int:
-    """Validate speed during Typer parsing, before device operations."""
+def _parse_speed(value: int) -> int:
     try:
         return client.validate_speed(value)
     except ValueError as error:
@@ -36,10 +33,11 @@ def state_read(
 
 @app.command("speed")
 def state_speed(
-    value: Annotated[int, typer.Argument(callback=speed_parameter, help=SPEED_HELP)],
+    value: Annotated[int, typer.Argument(callback=_parse_speed, help=client.SPEED_HELP)],
     serial: str | None = None,
     adb: str = "adb",
 ) -> None:
+    """经真实设置界面修改会话速率。"""
     client.validate_speed(value)
     state = client.AndroidInput(client.Playtest(serial, adb)).set_speed(value)
     typer.echo(json.dumps(state, ensure_ascii=False, indent=2))

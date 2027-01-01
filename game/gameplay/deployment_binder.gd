@@ -550,6 +550,11 @@ static func _class_allowed(descriptor: Dictionary, current: int, promotions: Dic
 	)
 
 
+# 从章级 rules.json 解析临时部署槽位身份上下界（默认 [95, 104]）。
+static func temporary_pool_bounds(rules: Dictionary) -> Vector2i:
+	return _temporary_bounds(rules.get("chapterRules", {}))
+
+
 static func _temporary_bounds(chapter_rules: Dictionary) -> Vector2i:
 	var pool: Array = chapter_rules.get("temporarySourcePool", [])
 	if pool.is_empty():

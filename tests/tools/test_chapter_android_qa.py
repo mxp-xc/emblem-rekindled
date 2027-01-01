@@ -241,7 +241,7 @@ class ChapterAndroidQaTest(unittest.TestCase):
             "    flow.client.records['new.json'] = b'fixture'\n"
             "CASES = {'fixture': fixture_case}\n"
         )
-        with patch("emblem_dev.commands.qa.Playtest", return_value=self.client):
+        with patch("emblem_dev.qa.client.Playtest", return_value=self.client):
             qa_android(
                 apk=self.apk,
                 build="fixed",

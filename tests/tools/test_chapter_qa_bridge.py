@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from emblem_dev.commands.web_bridge import Handler, serve
+from emblem_dev.qa.web_bridge import Handler, serve
 
 
 class BridgeTest(unittest.TestCase):
@@ -18,7 +18,7 @@ class BridgeTest(unittest.TestCase):
             for origin in ("http://evil.test:1234", "http://127.0.0.1:1234/path", "null"):
                 with (
                     self.subTest(origin=origin),
-                    patch("emblem_dev.commands.web_bridge.HTTPServer") as server,
+                    patch("emblem_dev.qa.web_bridge.HTTPServer") as server,
                     self.assertRaisesRegex(ValueError, "loopback"),
                 ):
                     serve(output=output, origin=origin, port=9999)
@@ -43,7 +43,7 @@ class BridgeTest(unittest.TestCase):
 
     def post(self, handler):
         # Suppress expected fixture errors; assertions concern files and responses.
-        with patch("emblem_dev.commands.web_bridge.logging.exception"):
+        with patch("emblem_dev.qa.web_bridge.logging.exception"):
             handler.do_POST()
         return handler.status
 
