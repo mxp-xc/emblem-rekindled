@@ -6,6 +6,7 @@ extends Control
 signal choice_selected(value: int)
 signal music_requested(kind: String)
 signal arrival_queue_completed
+signal world_marker_completed
 signal opaque_state_changed
 
 const Enums = preload("res://core/domain_enums.gd")
@@ -18,6 +19,7 @@ const PixelTheme = preload("res://ui/pixel_theme.gd")
 const PixelTokens = preload("res://ui/pixel_tokens.gd")
 const PrologueView = preload("res://ui/prologue_view.gd")
 const UiAssets = preload("res://ui/ui_assets.gd")
+const WorldCutsceneBackdrop = preload("res://features/dialogue/world_cutscene_backdrop.gd")
 
 var prologue: Control
 var dialogue: Control
@@ -35,7 +37,7 @@ var _elapsed: float = 0.0
 var _tick_seconds: float = 0.065
 var _route_panel: PanelContainer
 var _softkeys: Control
-var _world_backdrop: Texture2D = null
+var _world_scene: RefCounted = WorldCutsceneBackdrop.new()
 var _opaque_backdrop: bool = false
 var _arrival_queue_updates_remaining: int = 0
 var _battle_area: Rect2 = Rect2()
@@ -57,6 +59,7 @@ func setup(
 	_assets = shared_assets if shared_assets != null else UiAssets.new()
 	if shared_assets == null:
 		_assets.bind_content(content)
+	_world_scene.bind_assets(content, _assets, _tick_seconds)
 	if dialogue != null:
 		dialogue.setup(content, _assets)
 		prologue.setup(content, _assets, false)
@@ -100,7 +103,12 @@ func setup(
 
 # 当前是否处于全屏不透明遮挡态（序章/世界背景旁白/通关统计背景），供输入路由器暂停底层地图绘制。
 func is_fullscreen_opaque() -> bool:
-	return visible and (prologue.visible or _world_backdrop != null or _opaque_backdrop)
+	return visible and (prologue.visible or _world_scene.active or _opaque_backdrop)
+
+
+# 返回当前世界大地图过场的只读展示状态（供诊断与黑盒测试核对据点与标记演出）。
+func world_scene_state() -> Dictionary:
+	return _world_scene.state_snapshot(visible)
 
 
 # 按序播放剧情指令数组，支持序章、对话、旁白、目标提示、镜头聚焦、进场、路线选择与指挥官配置。
@@ -124,7 +132,7 @@ func play(
 		if wait_ticks > 0:
 			await get_tree().create_timer(wait_ticks * _tick_seconds).timeout
 	current_text_index = -1
-	_world_backdrop = null
+	_world_scene.clear()
 	_opaque_backdrop = false
 	set_process(false)
 	hide()
@@ -241,12 +249,18 @@ func handle_wheel(direction: int) -> void:
 		NavigableView.step_buttons(choices.get_children(), direction)
 
 
-# 推进一个 65ms 逻辑 tick（驱动序章滚动、打字机推进与增援队列门限）。
+# 推进一个 65ms 逻辑 tick（驱动序章滚动、打字机推进、世界过场脉冲与增援队列门限）。
 func tick() -> void:
 	if _arrival_queue_updates_remaining > 0:
 		_arrival_queue_updates_remaining -= 1
 		if _arrival_queue_updates_remaining == 0:
 			arrival_queue_completed.emit()
+	if _world_scene.active:
+		var world_tick: Dictionary = _world_scene.tick()
+		if bool(world_tick["redraw"]):
+			queue_redraw()
+		if bool(world_tick["markerCompleted"]):
+			world_marker_completed.emit()
 	if prologue.visible:
 		prologue.tick()
 	elif dialogue.visible:
@@ -256,7 +270,12 @@ func tick() -> void:
 func _process(delta: float) -> void:
 	if (
 		not visible
-		or (not dialogue.visible and not prologue.visible and _arrival_queue_updates_remaining == 0)
+		or (
+			not dialogue.visible
+			and not prologue.visible
+			and _arrival_queue_updates_remaining == 0
+			and not _world_scene.active
+		)
 	):
 		_elapsed = 0.0
 		return
@@ -288,15 +307,21 @@ func _step(step: Dictionary) -> void:
 				step["text"], str(step.get("heading", "")), int(step.get("durationUnits", -1))
 			)
 		"worldNarration":
-			_world_backdrop = load(str(data["story"]["world"]["texture"]))
+			_world_scene.begin_narration(step)
 			opaque_state_changed.emit()
 			music_requested.emit("worldMusic")
 			queue_redraw()
 			await _speak(step["text"], "", "ally", true)
 		"worldMarker":
-			await get_tree().create_timer(12.0 * _tick_seconds).timeout
+			var was_active: bool = _world_scene.active
+			_world_scene.begin_marker(step)
+			if not was_active:
+				opaque_state_changed.emit()
+			_elapsed = 0.0
+			queue_redraw()
+			await world_marker_completed
 		"enterBattle":
-			_world_backdrop = null
+			_world_scene.clear()
 			opaque_state_changed.emit()
 			music_requested.emit("music")
 			queue_redraw()
@@ -466,7 +491,7 @@ func _speak(
 	line: Dictionary, heading: String = "", tone: String = "ally", portrait_right: bool = false
 ) -> void:
 	var speaker_id: Variant = line.get("speakerId")
-	if _world_backdrop == null and speaker_id != null:
+	if not _world_scene.active and speaker_id != null:
 		var pos: Variant = _unit_position(int(speaker_id))
 		if pos != null:
 			await _focus_battle(Vector2i(pos))
@@ -549,7 +574,7 @@ func _layout() -> void:
 		return
 	var area: Rect2 = _safe_area if _safe_area.has_area() else Rect2(Vector2.ZERO, size)
 	var battle_area: Rect2 = _battle_area if _battle_area.has_area() else Rect2(Vector2.ZERO, size)
-	var controls: Rect2 = area if _world_backdrop != null or _opaque_backdrop else battle_area
+	var controls: Rect2 = area if _world_scene.active or _opaque_backdrop else battle_area
 	_px_scale = PixelTokens.integer_scale(controls)
 	dialogue.set_content_area(controls)
 	prologue.set_safe_area(area)
@@ -569,17 +594,9 @@ func _layout() -> void:
 func _draw() -> void:
 	if _opaque_backdrop:
 		draw_rect(Rect2(Vector2.ZERO, size), PixelTokens.BG_DEEP)
-	if _world_backdrop != null:
-		draw_rect(Rect2(Vector2.ZERO, size), PixelTokens.BG_DEEP)
+	if _world_scene.active:
 		var area: Rect2 = _safe_area if _safe_area.has_area() else Rect2(Vector2.ZERO, size)
-		var fit: float = minf(
-			area.size.x / maxf(1.0, _world_backdrop.get_width()),
-			area.size.y / maxf(1.0, _world_backdrop.get_height())
-		)
-		var draw_size: Vector2 = _world_backdrop.get_size() * fit
-		draw_texture_rect(
-			_world_backdrop, Rect2(area.get_center() - draw_size * 0.5, draw_size), false
-		)
+		_world_scene.draw(self, size, area, _px_scale, _assets)
 	if _route_panel != null and _route_panel.visible:
 		PixelSurface.draw_surface(
 			self, _route_panel.get_rect(), "window", _px_scale, _assets, true, true, 0

@@ -18,6 +18,7 @@ func _initialize() -> void:
 	await process_frame
 	await process_frame
 	await _test_boot_and_occlusion(t, app)
+	await _test_new_game_world_opening(t, app)
 	var progress: Dictionary = await _test_menus_and_world_screens(t, app)
 	await _test_battle_rebind_idempotency(t, app, progress)
 	app.queue_free()
@@ -31,6 +32,51 @@ func _test_boot_and_occlusion(t: RefCounted, app: Control) -> void:
 	var diag: Dictionary = app.diagnostic_snapshot()
 	t.expect_eq(str(diag["snapshot"]["battleId"]), "m0", "初始默认装配 m0 关卡")
 	t.expect(bool(diag["ui"]["title"]), "诊断快照准确反映标题页可见态")
+
+
+func _test_new_game_world_opening(t: RefCounted, app: Control) -> void:
+	app.battle_field_active = true
+	app.title_screen.hide()
+	app.input_router.sync_map_occlusion()
+	var seq: Array = app.content["story"]["sequences"]["newGame"]
+	app.cutscene_player.play(seq)
+	await process_frame
+	var ws_narration: Dictionary = app.cutscene_player.world_scene_state()
+	t.expect(bool(ws_narration["active"]), "开场 worldNarration 激活世界大地图过场")
+	t.expect(0 in ws_narration["visibleNodes"], "开场世界大地图渲染初始可见据点 0")
+	t.expect_eq(int(ws_narration["focusNode"]), 0, "开场世界大地图聚焦据点 0")
+	t.expect(bool(ws_narration["hasLeaderSprite"]), "开场世界大地图绑定领队待机精灵")
+	t.expect(not app.map.visible, "开场世界大地图全屏覆盖时底层棋盘保持隐藏")
+
+	var guard: int = 0
+	while app.cutscene_player.dialogue.visible and guard < 20:
+		app.cutscene_player.advance()
+		if app.cutscene_player.dialogue.visible:
+			for _i: int in range(10):
+				app.cutscene_player.tick()
+		await process_frame
+		guard += 1
+
+	var ws_marker: Dictionary = app.cutscene_player.world_scene_state()
+	t.expect(bool(ws_marker["active"]), "worldMarker 阶段继续展示世界大地图而非空白")
+	t.expect_eq(int(ws_marker["markerNode"]), 0, "worldMarker 阶段点亮目标据点 0")
+	t.expect_eq(int(ws_marker["markerPhase"]), 0, "worldMarker 阶段初始进入解锁光环 phase 0")
+
+	var seen_phases: Dictionary = {int(ws_marker["markerPhase"]): true}
+	var tick_guard: int = 0
+	while app.cutscene_player.visible and tick_guard < 30:
+		app.cutscene_player.tick()
+		var cur_state: Dictionary = app.cutscene_player.world_scene_state()
+		if bool(cur_state["active"]):
+			seen_phases[int(cur_state["markerPhase"])] = true
+		await process_frame
+		tick_guard += 1
+	t.expect(seen_phases.has(1) and seen_phases.has(2), "worldMarker 阶段完整推进解锁光环 phase 0/1/2")
+	var ws_after: Dictionary = app.cutscene_player.world_scene_state()
+	t.expect(not bool(ws_after["active"]), "enterBattle 结束后清空世界大地图过场态")
+	t.expect(app.map.visible, "enterBattle 结束后底层战术棋盘恢复可见")
+	app.show_title()
+	await process_frame
 
 
 func _test_menus_and_world_screens(t: RefCounted, app: Control) -> Dictionary:
